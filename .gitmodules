@@ -1,0 +1,4 @@
+[submodule "upstream/openpilot"]
+	path = upstream/openpilot
+	url = https://github.com/G4iwnl/openpilot.git
+	branch = g4-2026

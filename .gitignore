@@ -1,0 +1,19 @@
+# 주행로그와 영상 (개인정보 포함 가능)
+*.rlog
+*.qlog
+*.rlog.bz2
+*.qlog.bz2
+*.rlog.zst
+*.qlog.zst
+*.hevc
+*.ts
+DRIVING_LOGS/
+# 인증 정보
+.env
+*.pem
+*.key
+credentials*
+secrets*
+# 임시 파일
+__pycache__/
+*.tmp
