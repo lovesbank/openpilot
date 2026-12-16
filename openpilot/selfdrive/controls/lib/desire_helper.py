@@ -25,6 +25,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_cle
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
@@ -152,6 +153,10 @@ class DesireHelper:
     self._k9_log_frames = 0
     self.k9Prompt = ""          # 예: "slow:laneLeft" (selfdrived가 알림으로 표시)
     self._k9_prompt_frames = 0
+    # K9 길가·갓길 정차 차량 비켜가기 (차선 안에서만)
+    self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
+    self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
+    self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
 
     # misc
     self.prev_desire_enabled = False
@@ -197,6 +202,10 @@ class DesireHelper:
         self.k9LeadAvoidMode = self.params.get_int("K9LeadAvoidMode")
       except Exception:
         self.k9LeadAvoidMode = 0
+      try:
+        self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
+      except Exception:
+        self.k9EdgeAvoidMode = 0
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -1043,16 +1052,61 @@ class DesireHelper:
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and atc_lane_change_only:
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
-    # K9: 회피 판단 결과를 modelV2.meta.desireLog 끝에 2초간 붙여 로그로 확인할 수 있게 한다.
-    base_log = self.desireLog.split(" |K9AV:")[0]
+    # K9: 길가·갓길 정차 차량 비켜가기 (차선 안에서만, 곡률 보정값은 modeld가 적용)
+    self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active)
+    # K9: 판단 결과를 modelV2.meta.desireLog 끝에 붙여 로그·알림에 쓴다.
+    base_log = self.desireLog.split(" |K9")[0]
+    k9_parts = []
     if self._k9_prompt_frames > 0:
-      self.desireLog = f"{base_log} |K9AV:PROMPT:{self.k9Prompt}"
+      k9_parts.append(f"K9AV:PROMPT:{self.k9Prompt}")
     elif self._k9_log_frames > 0:
       self._k9_log_frames -= 1
-      self.desireLog = f"{base_log} |{self.k9AvoidLog}"
-    else:
-      self.desireLog = base_log
+      k9_parts.append(self.k9AvoidLog)
+    edge_log = self.k9_edge.log() if self.k9EdgeAvoidMode > 0 else ""
+    if edge_log:
+      k9_parts.append(edge_log)
+    self.desireLog = base_log + "".join(f" |{p}" for p in k9_parts)
     return self.desire
+
+  def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active):
+    """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""
+    edge = self.k9_edge
+    edge.cfg.mode = int(self.k9EdgeAvoidMode)
+    if edge.cfg.mode <= 0:
+      edge.reset()
+      edge.offset_cmd = 0.0
+      return 0.0
+    try:
+      leads = []
+      for ld in modeldata.leadsV3:
+        if len(ld.x) and len(ld.y) and len(ld.v):
+          leads.append((float(ld.prob), float(ld.x[0]), float(ld.y[0]), float(ld.v[0])))
+      v_ego = float(carstate.vEgo)
+      radar = []
+      for name in ('leadsCenter', 'leadsLeft', 'leadsRight', 'leadsLeft2', 'leadsRight2'):
+        for o in getattr(radarState, name, []):
+          radar.append((float(o.dRel), -float(o.yRel), float(o.vLead)))  # 레이더 y(왼쪽 +) → 모델 y(오른쪽 +)
+      lines = modeldata.laneLines
+      left = (list(lines[1].x), list(lines[1].y))
+      right = (list(lines[2].x), list(lines[2].y))
+      probs = (float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))
+      x = EdgeInput(dt=DT_MDL, v_ego=v_ego, lat_active=bool(lateral_active),
+                    lane_change_active=self.lane_change_state != LaneChangeState.off,
+                    driver_steering=bool(carstate.steeringPressed), leads=leads, radar=radar,
+                    left_line=left, right_line=right, lane_probs=probs)
+      dk = edge.update(x)
+      if (edge.cfg.mode >= 2 and edge.state == 'blocked' and edge.target is not None and not edge.target.prompted and
+          self.lane_change_state == LaneChangeState.off):
+        edge.target.prompted = True  # 물체 하나에 한 번만 알림
+        # 차선이 막힘: 반대쪽으로 피하라는 알림(차선 변경은 운전자가 레버로)
+        self.k9Prompt = 'stopped:laneLeft' if edge.blocked_side == 'R' else 'stopped:laneRight'
+        self._k9_prompt_frames = int(3.0 / DT_MDL)
+      return float(dk)
+    except Exception as e:
+      self.k9AvoidLog = f"K9EV:ERR:{type(e).__name__}"
+      self._k9_log_frames = int(2.0 / DT_MDL)
+      edge.reset()
+      return 0.0
 
   def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
     """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""

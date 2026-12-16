@@ -11,6 +11,14 @@
 - 알림: cereal/log.capnp EventName k9OvertakeLeft/k9AvoidLeft/k9AvoidRight/k9ReturnRight(@134~137), selfdrive/selfdrived/events.py, selfdrived.py(desireLog의 " |K9AV:PROMPT:" 읽음)
 - 판단 기록: modelV2.meta.desireLog 끝에 " |K9AV:..." 2초간 표시
 
+## 1-2. 길가·갓길 정차 차량 비켜가기 (차선 안에서만)
+- openpilot/selfdrive/controls/lib/desire_lib/edge_avoid.py (새 파일): 감지(모델 차량 + 레이더 멈춤 + 차선 가장자리 위치) + 비켜가기 폭 계산 + 곡률 보정
+- desire_helper.py `_k9_edge_avoid()`: 매 프레임 계산, 차선이 막히면 피할 방향 알림(k9AvoidLeft/Right, 물체당 1회)
+- modeld.py: 모드 2일 때만 action.desiredCurvature에 보정값을 더함(prev_action에는 넣지 않음). controlsd 레인리스 경로가 그대로 사용
+- 설정 K9EdgeAvoidMode (기본 1 = 판단만 기록): 0 끔, 1 기록, 2 비켜가기 조향. 최대 0.8m, 차선을 넘지 않음, 보정 횡가속 0.6m/s² 이하, 핸들 조작 시 즉시 해제
+- 판단 기록: desireLog의 " |K9EV:<상태>:<쪽><거리>/<위치>:off<폭>:dk<보정>"
+- 로그 재생(000001e9·ea·ee, 약 103분): 판단 0건(기둥·가드레일 오판 없음). 실제 길가 정차 차량을 지나간 장면이 로그에 없어 동작 검증은 아직 안 됨
+
 ## 2. 외부 전송: 자동은 끔, 수동만 허용
 - 당근웹 "로그 보내기"를 직접 누를 때만 진단 로그 전송(carrot_man.py tmux_send, manual=True)
 - openpilot/selfdrive/carrot/k9_privacy.py (새 파일): BLOCK_EXTERNAL_REPORTS = True

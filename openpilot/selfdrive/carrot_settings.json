@@ -226,7 +226,8 @@
                 "LaneChangeDelay",
                 "LaneChangeBsd",
                 "LaneLineCheck",
-                "K9LeadAvoidMode"
+                "K9LeadAvoidMode",
+                "K9EdgeAvoidMode"
               ]
             },
             {
@@ -3354,6 +3355,22 @@
       "cgroup": "转向",
       "ctitle": "K9 前车避让",
       "cdescr": "0: 关, 1: 仅记录, 2: 提示(驾驶员打转向灯确认)",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9EdgeAvoidMode",
+      "title": "K9 길가 정차차 비켜가기",
+      "descr": "0: 끔\n1: 판단만 기록\n2: 차선 안에서 비켜가기(최대 0.8m, 차선은 넘지 않음). 차선이 막히면 피할 방향 알림",
+      "egroup": "LAT",
+      "etitle": "K9 Edge Vehicle Nudge",
+      "edescr": "0: Off, 1: Log only, 2: In-lane nudge (max 0.8 m, never crosses the line); alert when the lane is blocked",
+      "cgroup": "转向",
+      "ctitle": "K9 路边停车避让",
+      "cdescr": "0: 关, 1: 仅记录, 2: 车道内避让(最多0.8m)",
       "min": 0,
       "max": 2,
       "default": 1,

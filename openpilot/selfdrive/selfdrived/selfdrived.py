@@ -379,7 +379,7 @@ class SelfdriveD:
     try:
       k9_log = self.sm['modelV2'].meta.desireLog
       if " |K9AV:PROMPT:" in k9_log and self.sm['modelV2'].meta.laneChangeState == LaneChangeState.off:
-        k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1]
+        k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1].split(" |", 1)[0]
         k9_event = {"slow:laneLeft": EventName.k9OvertakeLeft, "stopped:laneLeft": EventName.k9AvoidLeft,
                     "stopped:laneRight": EventName.k9AvoidRight, "return:laneRight": EventName.k9ReturnRight}.get(k9_prompt)
         if k9_event is not None:

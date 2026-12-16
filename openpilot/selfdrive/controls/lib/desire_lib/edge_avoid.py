@@ -1,0 +1,201 @@
+"""K9 길가·갓길 정차 차량 비켜가기 (차선 안에서만).
+
+감지: 주행 모델이 차량으로 본 물체(modelV2.leadsV3) + 레이더가 멈춤 확인(radarState 목록, 지면 속도 ≈ 0)
+      + 위치가 내 차선 가장자리(차선 안으로 들어왔거나 선 바깥 0.3m 이내).
+      레이더만 보면 기둥·가드레일을 차로 착각하므로(000001ee 영상 확인) 세 조건을 모두 요구한다.
+동작: 옆 간격이 확보되면 차선 안에서 반대쪽으로 비켜 지나간다(차선을 넘지 않음, 방향지시등 불필요).
+      간격이 부족하면(차선이 막힘) 비켜가지 않고 '막힘'으로 알린다(차선 변경은 운전자가 레버로).
+출력: 곡률 보정값(1/m, 왼쪽 +). 모드 1에서는 계산만 하고 0을 낸다.
+
+외부 의존성 없음: 차량 코드와 로그 재생에서 똑같이 쓴다. 수치는 출발값이며 실제 장면 로그로 조정 필요.
+좌표: 모델 기준(x 앞 +, y 오른쪽 +). 레이더 yRel(왼쪽 +)은 호출하는 쪽에서 부호를 바꿔 넣는다.
+"""
+from dataclasses import dataclass, field
+import bisect
+import math
+
+KPH = 1 / 3.6
+
+
+@dataclass
+class EdgeConfig:
+  mode: int = 1                  # 0 끔, 1 판단만 기록, 2 비켜가기 조향
+  min_speed: float = 15 * KPH
+  max_speed: float = 110 * KPH
+  veh_half: float = 0.95         # 정차 차량 반폭
+  ego_half: float = 0.95         # 내 차 반폭(K9 전폭 약 1.9m)
+  clear_margin: float = 0.6      # 원하는 옆 간격
+  min_margin: float = 0.35       # 이보다 좁으면 비켜가기 대신 '막힘'
+  edge_zone: float = 0.3         # 차선 선 바깥 이 거리 안이면 대상
+  max_offset: float = 0.8        # 최대 비켜가기 폭
+  lead_prob: float = 0.5
+  stat_v: float = 1.0            # 지면 속도 이하이면 멈춤
+  match_dx: float = 6.0          # 모델 차량 ↔ 레이더 물체 매칭 거리
+  match_dy: float = 1.5
+  look_min: float = 5.0
+  look_t: float = 6.0            # 이 시간 안에 도달할 물체만
+  look_max: float = 90.0
+  confirm_s: float = 0.5         # 확인 시간
+  obj_len: float = 4.5           # 지나갔다고 볼 거리(차 길이)
+  pass_margin: float = 3.0
+  offset_rate: float = 0.35      # 비켜가기 폭 변화 속도 m/s
+  preview_t: float = 2.5
+  kp: float = 1.5
+  max_lat_acc: float = 0.6       # 보정으로 생기는 횡가속 상한
+  min_lane_prob: float = 0.5
+
+
+@dataclass
+class EdgeInput:
+  dt: float
+  v_ego: float
+  lat_active: bool
+  lane_change_active: bool
+  driver_steering: bool
+  leads: list          # [(prob, x, y, v_ground)]  모델 차량
+  radar: list          # [(dRel, y_model, v_ground)] 레이더 물체(목록 전체)
+  left_line: tuple     # (xs, ys)  내 차선 왼쪽 선
+  right_line: tuple    # (xs, ys)  내 차선 오른쪽 선
+  lane_probs: tuple    # (왼쪽 선 확률, 오른쪽 선 확률)
+
+
+def line_at(line, x):
+  xs, ys = line
+  if not xs or x < xs[0] or x > xs[-1]:
+    return None
+  i = min(max(1, bisect.bisect_left(xs, x)), len(xs) - 1)
+  if xs[i] <= xs[i - 1]:
+    return None
+  f = (x - xs[i - 1]) / (xs[i] - xs[i - 1])
+  return ys[i - 1] + f * (ys[i] - ys[i - 1])
+
+
+@dataclass
+class _Target:
+  side: str          # 'R' 오른쪽 물체 / 'L' 왼쪽 물체
+  x: float           # 앞쪽 거리(추정)
+  y: float
+  seen_t: float = 0.0
+  confirmed: bool = False
+  offset: float = 0.0   # 원하는 차선 중심 기준 위치(오른쪽 +)
+  blocked: bool = False
+  prompted: bool = False
+
+
+class EdgeAvoider:
+  def __init__(self, cfg: EdgeConfig = None):
+    self.cfg = cfg or EdgeConfig()
+    self.target = None
+    self.offset_cmd = 0.0
+    self.dk = 0.0
+    self.state = 'idle'
+    self.blocked_side = ''
+
+  def reset(self):
+    self.target = None
+    self.state = 'idle'
+    self.blocked_side = ''
+
+  def _candidates(self, x: EdgeInput):
+    c = self.cfg
+    look = min(c.look_max, max(c.look_min + 10.0, x.v_ego * c.look_t + 15.0))
+    out = []
+    for prob, lx, ly, lv in x.leads:
+      if prob < c.lead_prob or not (c.look_min <= lx <= look) or lv > c.stat_v:
+        continue
+      if not any(abs(d - lx) < c.match_dx and abs(ry - ly) < c.match_dy and abs(rv) < c.stat_v for d, ry, rv in x.radar):
+        continue  # 레이더로 멈춤 확인 안 됨
+      yl, yr = line_at(x.left_line, lx), line_at(x.right_line, lx)
+      if yl is None or yr is None or not 2.5 <= yr - yl <= 4.6:
+        continue
+      center = (yl + yr) / 2
+      if ly >= center:   # 오른쪽 물체
+        inner = ly - c.veh_half
+        if inner >= yr + c.edge_zone:
+          continue       # 갓길 충분히 바깥: 대상 아님
+        free = inner - yl
+        want = inner - c.clear_margin - c.ego_half        # 내 차 중심 목표(모델 좌표)
+        want = max(want, yl + c.ego_half)                 # 왼쪽 선을 넘지 않음
+        side = 'R'
+      else:              # 왼쪽 물체(중앙분리대 쪽 정차, 일방통행 등)
+        inner = ly + c.veh_half
+        if inner <= yl - c.edge_zone:
+          continue
+        free = yr - inner
+        want = inner + c.clear_margin + c.ego_half
+        want = min(want, yr - c.ego_half)
+        side = 'L'
+      blocked = free < 2 * c.ego_half + c.min_margin
+      off = want - center
+      if side == 'R':
+        off = min(0.0, max(-c.max_offset, off))
+      else:
+        off = max(0.0, min(c.max_offset, off))
+      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked))
+    return out
+
+  def update(self, x: EdgeInput) -> float:
+    """곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 1에서는 항상 0."""
+    c = self.cfg
+    self.blocked_side = ''
+    if self.target is not None:
+      self.target.x -= x.v_ego * x.dt     # 보이지 않아도 지나갈 때까지 추적
+      if self.target.x < -(c.obj_len + c.pass_margin):
+        self.target = None                 # 지나감
+    gate_ok = (c.mode > 0 and x.lat_active and not x.lane_change_active and not x.driver_steering and
+               c.min_speed <= x.v_ego <= c.max_speed and min(x.lane_probs) >= c.min_lane_prob)
+    if not gate_ok:
+      if x.driver_steering or x.lane_change_active or not x.lat_active or c.mode == 0:
+        self.reset()
+      # 차선 인식이 잠깐 약해지는 정도면(차 옆을 지날 때 흔함) 확인된 목표는 유지
+      self.state = 'hold' if (self.target is not None and self.target.confirmed) else 'gate'
+    else:
+      cands = self._candidates(x)
+      t = self.target
+      if t is not None:
+        match = [k for k in cands if k.side == t.side and abs(k.x - t.x) < 8.0]
+        if match:
+          m = min(match, key=lambda k: abs(k.x - t.x))
+          t.x, t.y, t.blocked = m.x, m.y, m.blocked
+          t.offset = m.offset if abs(m.offset) > abs(t.offset) or not t.confirmed else t.offset
+          t.seen_t += x.dt
+        elif not t.confirmed:
+          self.target = t = None
+      if self.target is None and cands:
+        k = min(cands, key=lambda z: z.x)
+        self.target = k
+      t = self.target
+      if t is not None and not t.confirmed and t.seen_t >= c.confirm_s:
+        t.confirmed = True
+      if t is not None and t.confirmed:
+        if t.blocked:
+          self.state = 'blocked'
+          self.blocked_side = t.side
+        else:
+          self.state = 'nudge'
+      else:
+        self.state = 'watch' if t is not None else 'idle'
+
+    # 목표 비켜가기 폭(천천히 변경)
+    goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold') and not self.target.blocked) else 0.0
+    step = c.offset_rate * x.dt
+    self.offset_cmd += max(-step, min(step, goal - self.offset_cmd))
+
+    # 차선 기준 내 위치 → 곡률 보정(닫힌 루프)
+    self.dk = 0.0
+    y0l, y0r = line_at(x.left_line, 3.0), line_at(x.right_line, 3.0)
+    if abs(self.offset_cmd) > 0.02 and y0l is not None and y0r is not None and x.v_ego > 1.0:
+      pos = -(y0l + y0r) / 2               # 차선 중심 기준 내 위치(오른쪽 +)
+      err = self.offset_cmd - pos          # 오른쪽으로 더 가야 할 거리
+      L = max(10.0, x.v_ego * c.preview_t)
+      dk = -c.kp * 2.0 * err / (L * L)     # 곡률 왼쪽 + → 오른쪽 이동은 음수
+      lim = c.max_lat_acc / max(x.v_ego * x.v_ego, 1.0)
+      self.dk = max(-lim, min(lim, dk))
+    return self.dk if c.mode >= 2 else 0.0
+
+  def log(self):
+    t = self.target
+    if t is None and abs(self.offset_cmd) < 0.02:
+      return ''
+    where = f"{t.side}{t.x:.0f}m/{t.y:+.1f}" if t is not None else '-'
+    return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}"

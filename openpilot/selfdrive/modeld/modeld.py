@@ -612,6 +612,9 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.atcLaneChange = DH.atc_lane_change
       modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot
+      # K9: 길가·갓길 정차 차량 비켜가기 곡률 보정(모드 2에서만 0이 아님). prev_action에는 넣지 않아 누적되지 않음.
+      if DH.k9_edge_dk != 0.0 and sm['carControl'].latActive:
+        modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature + DH.k9_edge_dk)
       modelv2_send.modelV2.meta.laneChangeBlinkerHold = DH.blinker_hold_direction
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal
