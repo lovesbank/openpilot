@@ -8,7 +8,8 @@
 - 설정 K9LeadAvoidMode (common/params_keys.h, selfdrive/carrot_settings.json "조향일반"): 0 끔, 1 판단만 기록(기본), 2 자동 차선 변경
 - 판단 기록: modelV2.meta.desireLog 끝에 " |K9AV:..." 2초간 표시
 
-## 2. 외부 자동 전송 끔
+## 2. 외부 전송: 자동은 끔, 수동만 허용
+- 당근웹 "로그 보내기"를 직접 누를 때만 진단 로그 전송(carrot_man.py tmux_send, manual=True)
 - openpilot/selfdrive/carrot/k9_privacy.py (새 파일): BLOCK_EXTERNAL_REPORTS = True
 - carrot_man.py(진단 로그 업로드 4곳), server/services/popular_values.py, heartbeat.py, auto_update.py(cwp 알림), cweb_push.py, recovery/server.py
 - 다시 켜려면 k9_privacy.py와 recovery/server.py의 값을 False로

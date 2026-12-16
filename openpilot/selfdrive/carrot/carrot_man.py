@@ -736,8 +736,8 @@ class CarrotMan:
     print(f"[carrot_man] {label}: status={response.status_code} {response.text}")
     return response
 
-  def send_tmux_web(self, tmux_why, send_settings=False):
-    if BLOCK_EXTERNAL_REPORTS:
+  def send_tmux_web(self, tmux_why, send_settings=False, manual=False):
+    if BLOCK_EXTERNAL_REPORTS and not manual:
       return None
     try:
       try:
@@ -756,9 +756,9 @@ class CarrotMan:
       traceback.print_exc()
       return None
 
-  def send_tmux_carrot_logs(self, tmux_why, send_settings=False):
+  def send_tmux_carrot_logs(self, tmux_why, send_settings=False, manual=False):
     """Send the independent copy consumed by the Discord carrot_logs forum."""
-    if BLOCK_EXTERNAL_REPORTS:
+    if BLOCK_EXTERNAL_REPORTS and not manual:
       return None
     try:
       payload = self._tmux_upload_payload(tmux_why)
@@ -769,13 +769,13 @@ class CarrotMan:
       traceback.print_exc()
       return None
 
-  def send_tmux_g4_web(self, tmux_why, send_settings=False):
+  def send_tmux_g4_web(self, tmux_why, send_settings=False, manual=False):
     """Mirror the tmux log onto the owner's own upload server.
 
     Best effort next to the DSM and carrot_logs uploads: a failure here never
     changes whether those two counted as successful.
     """
-    if BLOCK_EXTERNAL_REPORTS:
+    if BLOCK_EXTERNAL_REPORTS and not manual:
       return None
     try:
       base_url = g4_web_upload_url()
@@ -873,8 +873,8 @@ class CarrotMan:
     ]
     return "\n".join(lines)[:1900]
 
-  def send_tmux_discord(self, tmux_why, web_ok=False, web_response=None, send_settings=False):
-    if BLOCK_EXTERNAL_REPORTS:
+  def send_tmux_discord(self, tmux_why, web_ok=False, web_response=None, send_settings=False, manual=False):
+    if BLOCK_EXTERNAL_REPORTS and not manual:
       return False
     url = self._tmux_discord_webhook_url()
     if not url:
@@ -1163,13 +1163,14 @@ class CarrotMan:
           socket.send(echo.encode())
         elif 'tmux_send' in json_obj:
           tmux_created = self.make_tmux_data()
-          web_response = self.send_tmux_web("tmux_send") if tmux_created else None
+          # K9: 당근웹 "로그 보내기"를 직접 눌렀을 때만 전송(manual=True). 자동 전송은 k9_privacy로 꺼져 있음.
+          web_response = self.send_tmux_web("tmux_send", manual=True) if tmux_created else None
           web_ok = web_response is not None and getattr(web_response, "ok", False)
-          carrot_logs_response = self.send_tmux_carrot_logs("tmux_send") if tmux_created else None
+          carrot_logs_response = self.send_tmux_carrot_logs("tmux_send", manual=True) if tmux_created else None
           carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
-          g4_response = self.send_tmux_g4_web("tmux_send") if tmux_created else None
+          g4_response = self.send_tmux_g4_web("tmux_send", manual=True) if tmux_created else None
           g4_ok = g4_response is not None and getattr(g4_response, "ok", False)
-          discord_ok = self.send_tmux_discord("tmux_send", web_ok, web_response) if tmux_created else False
+          discord_ok = self.send_tmux_discord("tmux_send", web_ok, web_response, manual=True) if tmux_created else False
           result = "success" if web_ok or carrot_logs_ok or discord_ok else "failed"
           echo = json.dumps({"tmux_send": True, "result": result, "web_ok": web_ok, "carrot_logs_ok": carrot_logs_ok,
                              "discord_ok": discord_ok, "g4_ok": g4_ok})
