@@ -143,13 +143,15 @@ class DesireHelper:
     self.laneChangeDelay = 0.0
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
-    self.k9LeadAvoidMode = 0  # K9 앞차 회피: 0 끔, 1 판단만 기록, 2 실제 요청
+    self.k9LeadAvoidMode = 0  # K9 앞차 회피: 0 끔, 1 판단만 기록, 2 추월·회피 알림(레버로 확인)
 
     # K9 앞차 회피 판단부
     self.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=0))
     self._k9_prev_lc = LaneChangeState.off
     self.k9AvoidLog = ""
     self._k9_log_frames = 0
+    self.k9Prompt = ""          # 예: "slow:laneLeft" (selfdrived가 알림으로 표시)
+    self._k9_prompt_frames = 0
 
     # misc
     self.prev_desire_enabled = False
@@ -622,10 +624,9 @@ class DesireHelper:
     except (OSError, ValueError, TypeError, KeyError):
       # A failed intent/status channel cannot take down the model loop.
       assistant_direction = None
-    # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 요청. 실제 실행과 옆 차선 안전 확인은 기존 차선 변경 FSM이 그대로 맡는다.
-    k9_remote = self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
-    if k9_remote and not remote and not assistant_direction:
-      remote = k9_remote
+    # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
+    # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
+    self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
@@ -1044,7 +1045,9 @@ class DesireHelper:
         self.auto_turn_signal_lane_change = True
     # K9: 회피 판단 결과를 modelV2.meta.desireLog 끝에 2초간 붙여 로그로 확인할 수 있게 한다.
     base_log = self.desireLog.split(" |K9AV:")[0]
-    if self._k9_log_frames > 0:
+    if self._k9_prompt_frames > 0:
+      self.desireLog = f"{base_log} |K9AV:PROMPT:{self.k9Prompt}"
+    elif self._k9_log_frames > 0:
       self._k9_log_frames -= 1
       self.desireLog = f"{base_log} |{self.k9AvoidLog}"
     else:
@@ -1052,8 +1055,11 @@ class DesireHelper:
     return self.desire
 
   def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
-    """K9 앞차 회피 판단. 'laneLeft'/'laneRight'(모드 2에서만) 또는 None."""
+    """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""
     lc = self.lane_change_state
+    if lc != LaneChangeState.off:
+      self._k9_prompt_frames = 0  # 레버로 차선 변경이 시작되면 알림 종료
+    self._k9_prompt_frames = max(0, self._k9_prompt_frames - 1)
     done = self._k9_prev_lc == LaneChangeState.laneChangeFinishing and lc == LaneChangeState.off
     self._k9_prev_lc = lc
     judge = self.k9_lead_avoid
@@ -1090,8 +1096,8 @@ class DesireHelper:
         left_lead_status=l_lead is not None, left_lead_drel=float(l_lead.dRel) if l_lead else 0.0,
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,
         lane_change_idle=(lc == LaneChangeState.off), lane_change_done=done,
-        driver_override=bool(carstate.steeringPressed or carstate.brakePressed or carstate.leftBlinker or
-                             carstate.rightBlinker or stalk_press))
+        driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
+        blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))
       out = judge.update(x)
     except Exception as e:
       self.k9AvoidLog = f"K9AV:ERR:{type(e).__name__}"
@@ -1101,7 +1107,8 @@ class DesireHelper:
       self.k9AvoidLog = f"K9AV:{judge.reason}:v{carstate.vEgo * 3.6:.0f}:L{lead.dRel:.0f}/{lead.vLead * 3.6:.0f}"
       self._k9_log_frames = int(2.0 / DT_MDL)
       if not out.startswith('shadow:'):
-        return out
+        self.k9Prompt = judge.reason          # slow:laneLeft / stopped:laneLeft / stopped:laneRight / return:laneRight
+        self._k9_prompt_frames = int(8.0 / DT_MDL)
     return None
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,

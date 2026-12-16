@@ -375,6 +375,18 @@ class SelfdriveD:
 
     self.update_atc_events()
 
+    # K9: 앞차 회피 알림 (desire_helper가 modelV2.meta.desireLog에 " |K9AV:PROMPT:<이유>:<방향>"을 싣는다)
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog
+      if " |K9AV:PROMPT:" in k9_log and self.sm['modelV2'].meta.laneChangeState == LaneChangeState.off:
+        k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1]
+        k9_event = {"slow:laneLeft": EventName.k9OvertakeLeft, "stopped:laneLeft": EventName.k9AvoidLeft,
+                    "stopped:laneRight": EventName.k9AvoidRight, "return:laneRight": EventName.k9ReturnRight}.get(k9_prompt)
+        if k9_event is not None:
+          self.events.add(k9_event)
+    except Exception:
+      pass
+
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection

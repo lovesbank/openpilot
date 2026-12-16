@@ -15,7 +15,7 @@ KPH = 1 / 3.6
 
 @dataclass
 class AvoidConfig:
-  mode: int = 1                     # 0 끔, 1 판단만 기록(그림자), 2 실제 요청
+  mode: int = 1                     # 0 끔, 1 판단만 기록(그림자), 2 알림(운전자가 레버로 확인하면 기존 기능이 차선 변경)
   min_speed: float = 60 * KPH       # 이 속도 이상에서만 작동
   highway_limit_kph: int = 90       # 내비 제한속도가 이 값 이상이면 고속도로로 간주
   # 서 있는 차
@@ -65,7 +65,8 @@ class AvoidInput:
   right_ok: bool
   lane_change_idle: bool    # 현재 차선 변경 중이 아님
   lane_change_done: bool    # 이번 프레임에 차선 변경이 끝남
-  driver_override: bool     # 핸들·브레이크·깜빡이 조작
+  driver_override: bool     # 핸들·브레이크 조작
+  blinker: bool = False     # 방향지시등 켜짐(운전자 레버). 새 판단은 쉬지만 복귀 추적은 유지
 
 
 class LeadAvoidJudge:
@@ -88,7 +89,7 @@ class LeadAvoidJudge:
     if x.road_limit_kph < c.highway_limit_kph: return 'not_highway'
     if x.dist_to_turn_m < c.turn_block_m: return 'near_turn'
     if x.v_turn < x.v_ego * c.curve_block_ratio: return 'curve'
-    if x.driver_override: return 'driver'
+    if x.driver_override or x.blinker: return 'driver'
     return None
 
   def update(self, x: AvoidInput):

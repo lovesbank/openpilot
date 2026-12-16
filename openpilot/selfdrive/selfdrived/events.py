@@ -1163,6 +1163,31 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   EventName.radarCutin: {
      ET.WARNING: EngagementAlert(AudibleAlert.radarCutin),
   },
+  # K9: 앞차 회피 알림. 차는 차선을 직접 바꾸지 않음. 운전자가 방향지시등 레버를 켜면 기존 차선 변경 기능이 실행.
+  EventName.k9OvertakeLeft: {
+    ET.WARNING: Alert(
+      "왼쪽 추월할까요?", "왼쪽 방향지시등을 켜면 차선을 바꿉니다",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+  EventName.k9AvoidLeft: {
+    ET.WARNING: Alert(
+      "앞에 멈춘 차가 있습니다", "왼쪽 방향지시등을 켜면 왼쪽으로 피합니다",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+  EventName.k9AvoidRight: {
+    ET.WARNING: Alert(
+      "앞에 멈춘 차가 있습니다", "오른쪽 방향지시등을 켜면 오른쪽으로 피합니다",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+  EventName.k9ReturnRight: {
+    ET.WARNING: Alert(
+      "오른쪽으로 복귀할까요?", "오른쪽 방향지시등을 켜면 원래 차선으로 돌아갑니다",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
   EventName.radarStationaryLead: {
     ET.WARNING: Alert(
       "전방 물체 주의", "전방을 확인하고 감속을 준비하세요",
