@@ -379,6 +379,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         return
 
       jobs.progress(job, message="fetch --all --prune", current=1, total=2)
+      # K9: 설치기가 한 브랜치만 받도록(--depth=1) 복제하므로, 새 브랜치(k9-1.0.0 등)가 목록에 보이게 모든 브랜치를 받도록 설정
+      await jobs.stream_exec(job, ["git", "remote", "set-branches", "origin", "*"], cwd=repo_dir, timeout=15)
       rc_fetch = await jobs.stream_exec(job, ["git", "fetch", "--all", "--prune"], cwd=repo_dir, timeout=180)
       if rc_fetch != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_fetch))
@@ -454,6 +456,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
 
     if action == "git_branch_list":
       jobs.progress(job, message="fetch --all --prune", current=1, total=2)
+      # K9: 설치기가 한 브랜치만 받도록(--depth=1) 복제하므로, 새 브랜치(k9-1.0.0 등)가 목록에 보이게 모든 브랜치를 받도록 설정
+      await jobs.stream_exec(job, ["git", "remote", "set-branches", "origin", "*"], cwd=repo_dir, timeout=15)
       rc_fetch = await jobs.stream_exec(job, ["git", "fetch", "--all", "--prune"], cwd=repo_dir, timeout=180)
       if rc_fetch != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_fetch))
@@ -955,6 +959,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       if not branch and not item_name:
         return web.json_response({"ok": False, "error": "missing branch"}, status=400)
 
+      run(["git", "remote", "set-branches", "origin", "*"], cwd=REPO_DIR)  # K9: 새 브랜치도 받게
       rc_fetch, out_fetch = run(["git", "fetch", "--all", "--prune"], cwd=REPO_DIR)
       if rc_fetch != 0:
         return web.json_response({"ok": False, "rc": rc_fetch, "out": out_fetch})
@@ -1013,6 +1018,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         return web.json_response({"ok": False, "error": str(e)}, status=500)
 
     if action == "git_branch_list":
+      run(["git", "remote", "set-branches", "origin", "*"], cwd=REPO_DIR)  # K9: 새 브랜치도 목록에 보이게
       rc0, out0 = run(["git", "fetch", "--all", "--prune"], cwd=REPO_DIR)
       if rc0 != 0:
         return web.json_response({"ok": False, "rc": rc0, "out": out0})
