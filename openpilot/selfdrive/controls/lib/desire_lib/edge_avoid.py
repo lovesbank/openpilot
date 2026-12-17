@@ -38,10 +38,11 @@ class EdgeConfig:
   confirm_s: float = 0.5         # 확인 시간
   obj_len: float = 4.5           # 지나갔다고 볼 거리(차 길이)
   pass_margin: float = 3.0
-  offset_rate: float = 0.35      # 비켜가기 폭 변화 속도 m/s
+  offset_rate: float = 0.6       # 비켜가기 폭 변화 속도 m/s
   preview_t: float = 2.5
-  kp: float = 1.5
-  max_lat_acc: float = 0.6       # 보정으로 생기는 횡가속 상한
+  kp: float = 2.5
+  ki: float = 1.2                # 기본 차선 유지가 중앙으로 되돌리는 힘을 이겨 목표 위치에 도달하게 함(시뮬레이션으로 조정)
+  max_lat_acc: float = 1.0       # 보정으로 생기는 횡가속 상한
   min_lane_prob: float = 0.5
 
 
@@ -80,6 +81,7 @@ class _Target:
   offset: float = 0.0   # 원하는 차선 중심 기준 위치(오른쪽 +)
   blocked: bool = False
   prompted: bool = False
+  late: bool = False    # 처음 확인했을 때 비킬 시간이 부족했음 → 비켜가기 대신 알림
 
 
 class EdgeAvoider:
@@ -88,6 +90,7 @@ class EdgeAvoider:
     self.target = None
     self.offset_cmd = 0.0
     self.dk = 0.0
+    self.i_term = 0.0
     self.state = 'idle'
     self.blocked_side = ''
 
@@ -127,11 +130,15 @@ class EdgeAvoider:
         side = 'L'
       blocked = free < 2 * c.ego_half + c.min_margin
       off = want - center
+      t_avail = max(0.0, lx / max(x.v_ego, 1.0) - 1.5)          # 조향 반응 여유 1.5초 제외
+      reach = min(abs(off), c.offset_rate * t_avail)            # 그 시간에 비킬 수 있는 폭
+      gap_now = (inner - center - c.ego_half) if side == 'R' else (center - inner - c.ego_half)
+      late = gap_now + reach < c.min_margin                    # 시간 부족(처음 확인할 때 한 번만 판단)
       if side == 'R':
         off = min(0.0, max(-c.max_offset, off))
       else:
         off = max(0.0, min(c.max_offset, off))
-      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked))
+      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked, late=late))
     return out
 
   def update(self, x: EdgeInput) -> float:
@@ -157,6 +164,8 @@ class EdgeAvoider:
         if match:
           m = min(match, key=lambda k: abs(k.x - t.x))
           t.x, t.y, t.blocked = m.x, m.y, m.blocked
+          if not t.confirmed:
+            t.late = m.late
           t.offset = m.offset if abs(m.offset) > abs(t.offset) or not t.confirmed else t.offset
           t.seen_t += x.dt
         elif not t.confirmed:
@@ -168,7 +177,7 @@ class EdgeAvoider:
       if t is not None and not t.confirmed and t.seen_t >= c.confirm_s:
         t.confirmed = True
       if t is not None and t.confirmed:
-        if t.blocked:
+        if t.blocked or t.late:
           self.state = 'blocked'
           self.blocked_side = t.side
         else:
@@ -177,18 +186,26 @@ class EdgeAvoider:
         self.state = 'watch' if t is not None else 'idle'
 
     # 목표 비켜가기 폭(천천히 변경)
-    goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold') and not self.target.blocked) else 0.0
+    goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold') and not self.target.blocked and not self.target.late) else 0.0
     step = c.offset_rate * x.dt
     self.offset_cmd += max(-step, min(step, goal - self.offset_cmd))
 
     # 차선 기준 내 위치 → 곡률 보정(닫힌 루프)
     self.dk = 0.0
+    if abs(self.offset_cmd) <= 0.02:
+      self.i_term = 0.0
     y0l, y0r = line_at(x.left_line, 3.0), line_at(x.right_line, 3.0)
     if abs(self.offset_cmd) > 0.02 and y0l is not None and y0r is not None and x.v_ego > 1.0:
       pos = -(y0l + y0r) / 2               # 차선 중심 기준 내 위치(오른쪽 +)
       err = self.offset_cmd - pos          # 오른쪽으로 더 가야 할 거리
       L = max(10.0, x.v_ego * c.preview_t)
-      dk = -c.kp * 2.0 * err / (L * L)     # 곡률 왼쪽 + → 오른쪽 이동은 음수
+      if goal != 0.0 and abs(err) < 0.25:   # 목표 근처에서만 적분(넘어가기 방지)
+        self.i_term = max(-0.6, min(0.6, self.i_term + c.ki * err * x.dt))
+      elif goal != 0.0:
+        pass
+      else:
+        self.i_term *= max(0.0, 1.0 - x.dt / 0.7)   # 복귀할 때는 서서히 풀기
+      dk = -(c.kp * err + self.i_term) * 2.0 / (L * L)     # 곡률 왼쪽 + → 오른쪽 이동은 음수
       lim = c.max_lat_acc / max(x.v_ego * x.v_ego, 1.0)
       self.dk = max(-lim, min(lim, dk))
     return self.dk if c.mode >= 2 else 0.0
