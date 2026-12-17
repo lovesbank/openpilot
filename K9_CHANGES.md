@@ -60,3 +60,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 화면 안내 추가: "오토크루즈 켜짐" / "오토크루즈 꺼짐"(EventName k9AutoCruiseOn @138, k9AutoCruiseOff @139).
 - 주의: 꺼진 상태(CANCEL 상태)에서는 원본 로직상 경로 자동 차선변경(오른쪽 점선 재시도)과 소프트홀드도 멈춤. 고속도로에서는 RES 또는 +/- 로 켠 뒤 사용.
 - 고친 파일: common/params_keys.h, selfdrive/car/cruise.py, cereal/log.capnp, selfdrived/events.py, selfdrived/selfdrived.py, selfdrive/carrot_settings.json
+
+## 2026-12-17 소스 교차 점검에서 고친 것
+- edge_avoid.py: 운전자가 핸들을 잡았거나 차선 변경 중·조향 제어 꺼짐이면 비켜가기 보정을 즉시 0으로(이전에는 약 1초 동안 중앙 복귀 보정이 남아 운전자·차선변경과 반대로 조향할 수 있었음. 모드 2에서만 해당, 기본 모드 1은 영향 없음). 쓰지 않는 import 제거.
+- carrot_serv.py: 고속도로 램프 최저속도(K9HighwayRampMin)가 지도 경로 감속을 올릴 때 지도 값 + 10km/h 까지만 올림(급한 회전 램프 앞 여유 확보).
+- 실주행 로그(2026-12-17 k9 브랜치 16분): 파이썬 오류·멈춘 프로세스 없음, K9 판단 기록 정상.

@@ -17,9 +17,8 @@
 외부 의존성 없음: 차량 코드와 로그 재생에서 똑같이 쓴다. 수치는 출발값이며 실제 장면 로그로 조정 필요.
 좌표: 모델 기준(x 앞 +, y 오른쪽 +). 레이더 yRel(왼쪽 +)은 호출하는 쪽에서 부호를 바꿔 넣는다.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import bisect
-import math
 
 KPH = 1 / 3.6
 
@@ -221,6 +220,13 @@ class EdgeAvoider:
     goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold') and not self.target.blocked and not self.target.late) else 0.0
     step = c.offset_rate * x.dt
     self.offset_cmd += max(-step, min(step, goal - self.offset_cmd))
+
+    # 운전자가 핸들을 잡았거나, 차선 변경 중이거나, 조향 제어가 꺼져 있으면 보정을 즉시 0으로(운전자·차선변경과 반대로 조향하지 않게)
+    if x.driver_steering or x.lane_change_active or not x.lat_active or c.mode == 0:
+      self.offset_cmd = 0.0
+      self.i_term = 0.0
+      self.dk = 0.0
+      return 0.0
 
     # 차선 기준 내 위치 → 곡률 보정(닫힌 루프)
     self.dk = 0.0
