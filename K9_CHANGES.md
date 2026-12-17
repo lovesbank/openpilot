@@ -45,3 +45,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 시작 화면 그림
 - openpilot/selfdrive/assets/img_spinner_comma.png: 쏘렌토 사진+g4Pilot 글자 → K9 사진(글자 없음, 번호판 글자 지움). 800x800 투명 배경 형식 그대로. 프로그램 코드는 변경 없음.
+
+## 2026-12-17 외부 전송 완전 차단
+- k9_privacy.py BLOCK_MANUAL_REPORTS=True 추가: 자동 전송뿐 아니라 직접 누르는 전송(당근웹 로그 보내기, 복구 모드 로그 보내기, 지원 요청 디스코드, 영상·진단 업로드)도 당근·G4 개발자 서버로 보내지 않음.
+- 고친 파일: carrot_man.py, web_upload.py, recovery/server.py, server/services/support_discord.py, server/services/vision_diag.py, server/features/dashcam/upload.py
+- 참고: 원본 자동 시험 중 "업로드가 실제로 나가는지" 확인하는 시험(test_web_upload*, test_g4_upload, test_recovery_discord)은 의도대로 실패함. 다시 켜려면 BLOCK_MANUAL_REPORTS=False.

@@ -1251,6 +1251,8 @@ def _send_tmux_discord(reason: str, raw: bytes | None = None, web_result: dict |
 
 
 def _send_tmux_destinations(reason: str) -> dict:
+  if K9_BLOCK_EXTERNAL_REPORTS:
+    return {"ok": False, "error": "K9: external report disabled"}
   try:
     raw = Path(TMUX_LOG_PATH).read_bytes()
   except Exception as exc:
@@ -1319,6 +1321,8 @@ def _support_message(payload: dict) -> str:
 
 
 def _send_support_webhook(payload: dict) -> dict:
+  if K9_BLOCK_EXTERNAL_REPORTS:
+    return {"configured": False, "ok": False, "skipped": True, "disabled": True}
   if os.environ.get("CARROT_SUPPORT_DISCORD_WEBHOOK_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
     return {"configured": True, "ok": False, "skipped": True, "disabled": True}
   url = _support_webhook_url()

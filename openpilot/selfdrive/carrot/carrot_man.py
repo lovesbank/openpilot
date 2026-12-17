@@ -62,7 +62,7 @@ NAVI_IMAGE_PARAM = "CarrotNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
-from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS
+from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS, BLOCK_MANUAL_REPORTS
 AUTO_ONROAD_DIAGNOSTICS = (not BLOCK_EXTERNAL_REPORTS) and os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
 BROADCAST_INTERVAL = 1.0
 BROADCAST_REMOTE_INTERVAL = 0.2
@@ -740,7 +740,7 @@ class CarrotMan:
     return response
 
   def send_tmux_web(self, tmux_why, send_settings=False, manual=False):
-    if BLOCK_EXTERNAL_REPORTS and not manual:
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
       return None
     try:
       try:
@@ -761,7 +761,7 @@ class CarrotMan:
 
   def send_tmux_carrot_logs(self, tmux_why, send_settings=False, manual=False):
     """Send the independent copy consumed by the Discord carrot_logs forum."""
-    if BLOCK_EXTERNAL_REPORTS and not manual:
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
       return None
     try:
       payload = self._tmux_upload_payload(tmux_why)
@@ -778,7 +778,7 @@ class CarrotMan:
     Best effort next to the DSM and carrot_logs uploads: a failure here never
     changes whether those two counted as successful.
     """
-    if BLOCK_EXTERNAL_REPORTS and not manual:
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
       return None
     try:
       base_url = g4_web_upload_url()
@@ -877,7 +877,7 @@ class CarrotMan:
     return "\n".join(lines)[:1900]
 
   def send_tmux_discord(self, tmux_why, web_ok=False, web_response=None, send_settings=False, manual=False):
-    if BLOCK_EXTERNAL_REPORTS and not manual:
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
       return False
     url = self._tmux_discord_webhook_url()
     if not url:

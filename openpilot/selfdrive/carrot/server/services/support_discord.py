@@ -156,6 +156,9 @@ def _support_message(payload: dict[str, Any]) -> str:
 
 
 async def send_support_webhook(session: ClientSession | None, payload: dict[str, Any]) -> dict[str, Any]:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS, K9_DISABLED
+  if BLOCK_MANUAL_REPORTS:
+    return dict(K9_DISABLED)
   if os.environ.get("CARROT_SUPPORT_DISCORD_WEBHOOK_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
     return {"configured": True, "ok": False, "skipped": True, "disabled": True}
   url = support_discord_webhook_url()
