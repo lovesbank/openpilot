@@ -27,6 +27,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import clas
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
+from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
@@ -162,6 +163,12 @@ class DesireHelper:
     self._k9_exit_count = 0
     self.k9_exit_open = False
     self.k9_exit_wait = False
+    # K9 나들목 기억: 진출 차로가 열린 지점을 저장해 두고 다음에 그 지점에서 미리 진입 (0 끔, 1 기록만, 2 적용)
+    self.k9ExitMemMode = 0
+    self.k9_exit_mem = None       # 처음 필요할 때 한 번만 읽는다
+    self._k9_mem_edge = deque(maxlen=int(5.0 / DT_MDL))   # 최근 5초 도로 끝 거리
+    self._k9_mem_log_frames = 0
+    self._k9_mem_prev_lc = LaneChangeState.off
 
     # misc
     self.prev_desire_enabled = False
@@ -215,6 +222,10 @@ class DesireHelper:
         self.k9ExitEarly = self.params.get_int("K9ExitEarly")
       except Exception:
         self.k9ExitEarly = 0
+      try:
+        self.k9ExitMemMode = self.params.get_int("K9ExitMemMode")
+      except Exception:
+        self.k9ExitMemMode = 0
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -746,6 +757,8 @@ class DesireHelper:
         else:
           self._k9_exit_edge.clear()
           self._k9_exit_count = 0
+        # K9 나들목 기억: 기록만 한다. 차선변경 판단에는 쓰지 않는다(실선 넘기 금지, 도로교통법 제14조 제5항).
+        self._k9_exit_memory(carrotMan, side, k9_dist)
         # 진출 차로가 아직 안 열렸는데(옆 차로 없음 + 도로 끝까지 3.2m 미만 = 갓길뿐) 갓길 쪽으로 차선변경을 시작하지 않게 대기.
         # 깜박이를 미리 켠 경우에도 진출 차로가 열릴 때까지 기다린다.
         # (원본은 폭 2.5m 넘는 갓길도 '차로 있음'으로 보므로, 옆 차선 줄이 실제로 보이는지로 판단)
@@ -1124,11 +1137,63 @@ class DesireHelper:
     elif self._k9_log_frames > 0:
       self._k9_log_frames -= 1
       k9_parts.append(self.k9AvoidLog)
+    if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
+      self._k9_mem_log_frames -= 1
+      k9_parts.append(f"K9XM:{self.k9_exit_mem.state}")
     edge_log = self.k9_edge.log() if self.k9EdgeAvoidMode > 0 else ""
     if edge_log:
       k9_parts.append(edge_log)
     self.desireLog = base_log + "".join(f" |{p}" for p in k9_parts)
     return self.desire
+
+  def _k9_exit_memory(self, carrotMan, side, dist):
+    """K9 나들목 기억(기록 전용). 진출 차로가 열려 실제로 들어간 지점을 GPS로 저장하고, 다음 통과 때 로그에 표시한다.
+    차선변경 판단에는 영향을 주지 않는다. 분기 안내(fork left/right)가 없으면 바로 끝난다(부하 없음)."""
+    fork_side = 'R' if self.atc_type == "fork right" else 'L' if self.atc_type == "fork left" else None
+    lc = self.lane_change_state
+    if self.k9ExitMemMode <= 0 or fork_side is None or not (60.0 < dist < 1500.0):
+      if self.k9_exit_mem is not None and lc == LaneChangeState.off:
+        self.k9_exit_mem.reset_pass()
+      self._k9_mem_edge.clear()
+      self._k9_mem_prev_lc = lc
+      return False
+    if (fork_side == 'R') != (side.name == "right"):
+      return False
+    if self.k9_exit_mem is None:
+      try:
+        data = self.params.get("K9ExitMemData")
+        data = data.decode() if isinstance(data, bytes) else (data or "")
+      except Exception:
+        data = ""
+      self.k9_exit_mem = ExitMemory(data)
+    mem = self.k9_exit_mem
+    want = LaneChangeDirection.right if fork_side == 'R' else LaneChangeDirection.left
+    edge = float(side.dist_to_edge)
+    if not math.isfinite(edge):
+      return False
+    self._k9_mem_edge.append(edge)
+    # 최근 5초 중 가장 좁았던 때보다 0.8m 이상 넓어지고 3m 이상 (2초 이상 쌓인 뒤에만 판단)
+    widened = len(self._k9_mem_edge) >= int(2.0 / DT_MDL) and edge >= 3.0 and edge - min(self._k9_mem_edge) >= 0.8
+    lat, lon = float(getattr(carrotMan, "xPosLat", 0.0)), float(getattr(carrotMan, "xPosLon", 0.0))
+    hdg = float(getattr(carrotMan, "xPosAngle", 0.0))
+    # 배우기: 열린 지점 후보 → 그쪽 차선변경 시작 → 완료되면 저장
+    if widened:
+      mem.note_open(lat, lon, hdg, fork_side, dist)
+    if lc == LaneChangeState.laneChangeStarting and self.lane_change_direction == want:
+      mem.note_started(fork_side)
+    if self._k9_mem_prev_lc == LaneChangeState.laneChangeFinishing and lc in (LaneChangeState.off, LaneChangeState.preLaneChange):
+      if mem.note_done():
+        self._k9_mem_log_frames = int(3.0 / DT_MDL)
+        try:
+          self.params.put_nonblocking("K9ExitMemData", mem.dumps())   # 새로 배웠을 때만 한 번 저장
+          mem.dirty = False
+        except Exception:
+          pass
+    self._k9_mem_prev_lc = lc
+    hit = mem.hit(lat, lon, hdg, fork_side, dist)
+    if hit:
+      self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
+    return False
 
   def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active):
     """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""

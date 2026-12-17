@@ -22,6 +22,7 @@
             "K9AtcForkAuto",
             "K9AtcGapMode",
             "K9ExitEarly",
+            "K9ExitMemMode",
             "K9HighwayRampMin",
             "AutoTurnControlHighwaySpeed"
           ]
@@ -5345,6 +5346,22 @@
       "cgroup": "转向",
       "ctitle": "K9 提前进入出口车道(1)",
       "cdescr": "1: 出口车道打开后立即进入",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9ExitMemMode",
+      "title": "K9 나들목 기억(1)",
+      "descr": "0:끔\n1:기록만(진출 차로가 실제로 열려 들어간 지점을 GPS로 저장하고, 다음에 그 지점에 오면 로그에만 표시). 차선변경 동작에는 영향 없음. 실선을 넘는 진입은 하지 않음(법규). 최대 30곳 저장.",
+      "egroup": "LAT",
+      "etitle": "K9 exit memory(1)",
+      "edescr": "0: off, 1: learn and log only (no effect on lane changes)",
+      "cgroup": "转向",
+      "ctitle": "K9 出口记忆(1)",
+      "cdescr": "0: 关, 1: 仅记录",
       "min": 0,
       "max": 1,
       "default": 1,
