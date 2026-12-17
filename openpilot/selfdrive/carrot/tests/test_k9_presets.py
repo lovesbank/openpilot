@@ -56,4 +56,14 @@ def test_bundle_2_applies_on_top_of_bundle_1():
 def test_bundle_3_accel_and_comfort_brake():
   p = FakeParams({"K9PresetVersion": 2, "CruiseMaxVals0": 180, "CruiseMaxVals3": 95, "CruiseMaxVals4": 80, "ComfortBrake": 220})
   kp.apply_k9_presets(p)
-  assert (p.s["CruiseMaxVals0"], p.s["CruiseMaxVals1"], p.s["CruiseMaxVals2"], p.s["CruiseMaxVals3"], p.s["CruiseMaxVals4"], p.s["ComfortBrake"]) == (130, 110, 90, 75, 80, 190)
+  assert (p.s["CruiseMaxVals0"], p.s["CruiseMaxVals1"], p.s["CruiseMaxVals2"], p.s["CruiseMaxVals3"], p.s["CruiseMaxVals4"], p.s["ComfortBrake"]) == (130, 110, 90, 75, 80, 200)
+
+
+def test_preset_values_within_menu_range():
+  import json, os
+  root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+  items = {i["name"]: i for i in json.load(open(os.path.join(root, 'openpilot/selfdrive/carrot_settings.json'), encoding='utf-8'))["params"] if "name" in i}
+  for _, values in kp.PRESETS:
+    for k, v in values.items():
+      if k in items and not isinstance(v, bool) and "min" in items[k] and "max" in items[k]:
+        assert items[k]["min"] <= v <= items[k]["max"], (k, v)
