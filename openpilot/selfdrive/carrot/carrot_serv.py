@@ -369,6 +369,7 @@ class CarrotServ:
     self.k9AtcForkAuto = self._get_int_param("K9AtcForkAuto", 0)
     # K9: 진출 차선변경이 옆 차 때문에 대기할 때 틈 만들기. 0 끔, 1 판단만 기록, 2 감속 적용
     self.k9AtcGapMode = self._get_int_param("K9AtcGapMode", 1)
+    self.k9StopObstacleMode = self._get_int_param("K9StopObstacleMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -2135,6 +2136,31 @@ class CarrotServ:
     except Exception:
       k9_gap_speed = 250
 
+    # K9: 차로 안 정지 차량 앞 정지(카메라와 레이더가 함께 멈춘 차로 볼 때만). 모드 1 기록, 모드 2 목표 속도를 낮춤
+    k9_stop_speed = 250
+    try:
+      if getattr(self, "k9StopObstacleMode", 0) > 0 and sm.alive['radarState'] and sm.alive['modelV2']:
+        from openpilot.selfdrive.carrot import k9_stop_obstacle as _k9s
+        if getattr(self, "_k9_stop", None) is None:
+          self._k9_stop = _k9s.StopJudge(); self._k9_stop_t = now; self._k9_stop_state = 'idle'
+        _md, _rs = sm['modelV2'], sm['radarState']
+        _leads = [(float(l.prob), float(l.x[0]), float(l.y[0]), float(l.v[0])) for l in _md.leadsV3 if len(l.x) and len(l.y) and len(l.v)]
+        _radar = [(float(o.dRel), -float(o.yRel), float(o.vLead)) for _n in ('leadsCenter', 'leadsLeft', 'leadsRight', 'leadsLeft2', 'leadsRight2')
+                  for o in getattr(_rs, _n, [])]
+        _ll = _md.laneLines
+        _objs = _k9s.fused_objects(_leads, _radar, (list(_ll[1].x), list(_ll[1].y)), (list(_ll[2].x), list(_ll[2].y)),
+                                   (float(_md.laneLineProbs[1]), float(_md.laneLineProbs[2]))) if len(_ll) >= 4 else []
+        _a = self._k9_stop.update(min(0.5, max(0.0, now - self._k9_stop_t)), float(v_ego_kph) / 3.6, _objs)
+        self._k9_stop_t = now
+        _cap = _k9s.speed_cap_kph(self._k9_stop, _a)
+        if self._k9_stop.state != self._k9_stop_state:
+          self._k9_stop_state = self._k9_stop.state
+          print(f"[carrot_serv] K9 stop: {self._k9_stop.state} dist={self._k9_stop.dist:.0f} need={self._k9_stop.need:.1f} cap={_cap} v={v_ego_kph:.0f}")
+        if _cap is not None and self.k9StopObstacleMode >= 2:
+          k9_stop_speed = _cap
+    except Exception:
+      k9_stop_speed = 250
+
     atc_mode = self.vehicleNaviAtcMode if self._use_vehicle_navi_atc_settings() else self.autoTurnControl
     if atc_mode not in [2, 3]:    # auto turn speed control
       atc_desired = atc_desired_next = 250
@@ -2155,6 +2181,7 @@ class CarrotServ:
     speed_n_sources = [
       (atc_desired, atc_source),
       (k9_gap_speed, "k9gap"),
+      (k9_stop_speed, "k9stop"),
       (atc_desired_next, "atc2"),
       (sdi_speed, sdi_source),
       (vehicle_section_zone_speed, "hda_section"),

@@ -24,6 +24,7 @@
             "K9ExitEarly",
             "K9ExitMemMode",
             "K9NooMode",
+            "K9StopObstacleMode",
             "K9HighwayRampMin",
             "AutoTurnControlHighwaySpeed"
           ]
@@ -5349,6 +5350,22 @@
       "cdescr": "1: 出口车道打开后立即进入",
       "min": 0,
       "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9StopObstacleMode",
+      "title": "K9 정지 차량 앞 정지(1)",
+      "descr": "0:끔\n1:기록만\n2:적용. 내 차로를 막고 서 있는 차를 카메라와 레이더가 함께 멈춘 차로 확인하면 그 앞 6m에 서도록 목표 속도를 낮춥니다(시속 30 이상에서 시작). 카메라가 보는 거리 안에서만 동작하므로 고속에서는 멈추지 못할 수 있습니다. 운전자가 항상 전방을 보고 제동할 준비를 해야 합니다.",
+      "egroup": "LAT",
+      "etitle": "K9 stop for stationary vehicle(1)",
+      "edescr": "0: off, 1: log only, 2: lower the target speed to stop 6 m behind a stationary in-lane vehicle confirmed by both camera and radar",
+      "cgroup": "转向",
+      "ctitle": "K9 静止车辆前停车(1)",
+      "cdescr": "0: 关, 1: 仅记录, 2: 应用",
+      "min": 0,
+      "max": 2,
       "default": 1,
       "unit": 1
     },

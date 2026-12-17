@@ -14,6 +14,7 @@ START_DECEL = 1.2       # 필요한 감속이 이만큼 되면 감속 시작(m/s
 MAX_DECEL = 3.5         # 이보다 세게는 요청하지 않음
 LOOK_MAX = 150.0
 STAT_V = 1.0
+MIN_START_V = 30 / 3.6  # 이 속도 아래에서는 새로 시작하지 않음
 
 
 class StopJudge:
@@ -54,9 +55,56 @@ class StopJudge:
       self.active = True
       self.state = 'hold'
       return -1.0
+    if not self.active and v_ego < MIN_START_V:
+      self.state = 'watch'       # 저속 정체는 기존 앞차 추종이 맡는다
+      return None
     if not self.active and self.need < START_DECEL:
       self.state = 'watch'
       return None
     self.active = True
     self.state = 'late' if self.need > MAX_DECEL else 'brake'
     return -min(MAX_DECEL, max(START_DECEL, self.need * 1.05))
+
+
+CAP_DECEL = 2.5         # 속도 상한 계산에 쓰는 감속(m/s²): 이 감속으로 STOP_GAP 앞에 설 수 있는 속도까지만 허용
+MATCH_DX, MATCH_DY, LEAD_PROB = 6.0, 1.5, 0.5
+LEAD_STAT_V = 2.0       # 카메라가 본 차의 속도가 이 아래여야 '정지'(m/s)
+
+
+def _line_at(xs, ys, x):
+  if len(xs) < 2 or x < xs[0] or x > xs[-1]:
+    return None
+  for i in range(1, len(xs)):
+    if xs[i] >= x:
+      if xs[i] <= xs[i - 1]:
+        return None
+      f = (x - xs[i - 1]) / (xs[i] - xs[i - 1])
+      return ys[i - 1] + f * (ys[i] - ys[i - 1])
+  return None
+
+
+def fused_objects(leads, radar, left, right, probs):
+  """레이더와 카메라가 함께 본 물체만, 옆 위치를 차로 중앙 기준으로 바꿔 돌려준다.
+  leads: [(prob, x, y, v)] 카메라 차량, radar: [(dRel, y, v_ground)] (y 오른쪽 +), left/right: (xs, ys) 내 차로 선, probs: 선 확률.
+  차로 선이 둘 다 잘 보이지 않으면 빈 목록(판단하지 않음)."""
+  if probs[0] < 0.5 or probs[1] < 0.5:
+    return []
+  out = []
+  for d, y, vg in radar:
+    # 카메라가 본 차도 멈춰 있어야 한다(달리는 앞차 근처의 육교·표지판 같은 정지 레이더 물체를 앞차로 착각하지 않게)
+    if not any(p >= LEAD_PROB and abs(lx - d) < MATCH_DX and abs(ly - y) < MATCH_DY and abs(lv) < LEAD_STAT_V for p, lx, ly, lv in leads):
+      continue
+    yl, yr = _line_at(left[0], left[1], d), _line_at(right[0], right[1], d)
+    if yl is None or yr is None or not (2.5 < yr - yl < 4.5):
+      continue
+    out.append((d, y - 0.5 * (yl + yr), vg))
+  return out
+
+
+def speed_cap_kph(judge, accel):
+  """StopJudge 결과를 속도 상한(km/h)으로. 감속할 필요가 없으면 None."""
+  if accel is None:
+    return None
+  if judge.state == 'hold':
+    return 0.0
+  return 3.6 * (2.0 * CAP_DECEL * max(judge.dist - STOP_GAP, 0.0)) ** 0.5
