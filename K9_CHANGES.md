@@ -42,3 +42,6 @@
 
 ## 되돌리기
 installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
+
+## 2026-12-17 시작 화면 그림
+- openpilot/selfdrive/assets/img_spinner_comma.png: 쏘렌토 사진+g4Pilot 글자 → K9 사진(글자 없음, 번호판 글자 지움). 800x800 투명 배경 형식 그대로. 프로그램 코드는 변경 없음.
