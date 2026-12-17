@@ -365,6 +365,7 @@ class CarrotServ:
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     # K9: 고속도로·자동차전용도로 분기에서 ATC 차선변경을 시작하는 거리(m). 0이면 원래 값(제한속도별 160~350m).
     self.k9AtcForkStartDist = min(1500, max(0, self._get_int_param("K9AtcForkStartDist", 0)))
+    self.k9AtcTurnStartDist = min(1000, max(0, self._get_int_param("K9AtcTurnStartDist", 0)))
     # K9: 분기 차선변경 시작 거리 자동 계산(카메라가 본 남은 차로 수 기준). 0 끔, 1 켬
     self.k9AtcForkAuto = self._get_int_param("K9AtcForkAuto", 0)
     # K9: 진출 차선변경이 옆 차 때문에 대기할 때 틈 만들기. 0 끔, 1 판단만 기록, 2 감속 적용
@@ -1686,9 +1687,12 @@ class CarrotServ:
         self.k9_fork_auto_dist = 0.0
     start_fork_only = max(start_fork_dist, k9_fork_start) if (k9_fork_start > 0 and controlled_access) else start_fork_dist
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])
+    # K9: 좌·우회전 전 차로 옮기기를 더 일찍 시작(K9AtcTurnStartDist, 0이면 원래 거리). 차선변경 안전 조건은 그대로.
+    k9_turn_start = getattr(self, "k9AtcTurnStartDist", 0)
+    start_turn_lane = max(start_fork_dist, k9_turn_start) if (k9_turn_start > 0 and not controlled_access) else start_fork_dist
     turn_info_mapping = {
-        1: {"type": "turn left", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist},
-        2: {"type": "turn right", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist},
+        1: {"type": "turn left", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_turn_lane},
+        2: {"type": "turn right", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_turn_lane},
         5: {"type": "straight", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_turn_dist},
         3: {"type": "fork left", "speed": fork_speed, "dist": fork_dist_for_speed, "start": start_fork_only},
         4: {"type": "fork right", "speed": fork_speed, "dist": fork_dist_for_speed, "start": start_fork_only},
