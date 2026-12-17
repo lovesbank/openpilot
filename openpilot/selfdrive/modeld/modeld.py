@@ -93,7 +93,7 @@ def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                           lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float,
-                          action_min_speed: float = 2.5, plan_steer_speed: float = 0.0) -> log.ModelDataV2.Action:
+                          action_min_speed: float = 2.5, plan_steer_speed: float = 0.0, plan_steer_gain: float = 1.0) -> log.ModelDataV2.Action:
   plan = model_output['plan'][0]
   desired_accel, should_stop, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
                                                    plan[:,Plan.ACCELERATION][:,0],
@@ -125,6 +125,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
       k9_v = max(v_ego, 0.5)
       k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
       k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+      k9_plan_curv *= plan_steer_gain   # K9LowSpeedPlanGain: 저속 회전에서 꺾는 양(%). 100보다 작으면 덜 꺾어 크게 돎
       k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
       desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
     #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
@@ -462,6 +463,7 @@ def main(demo=False):
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
   k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))  # K9: 저속 회전 최저 계산 속도(m/s)
   k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6  # K9: 이 속도 아래 회전은 경로 방식(m/s)
+  k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
   camera_gap = CameraGapTrace(cloudlog.event)
@@ -476,6 +478,7 @@ def main(demo=False):
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
       k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))
       k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6
+      k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
       usbgpu_present_now = usbgpu_present()
@@ -606,7 +609,8 @@ def main(demo=False):
         lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping,
-                                     action_min_speed=k9_action_min_speed, plan_steer_speed=k9_plan_steer_speed)
+                                     action_min_speed=k9_action_min_speed, plan_steer_speed=k9_plan_steer_speed,
+                                     plan_steer_gain=k9_plan_steer_gain)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

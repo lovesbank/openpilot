@@ -350,6 +350,7 @@
                 "K9CurveLearnMode",
                 "K9LowSpeedTurnMin",
                 "K9LowSpeedPlanSteer",
+                "K9LowSpeedPlanGain",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
@@ -5467,6 +5468,22 @@
       "min": 0,
       "max": 30,
       "default": 15,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9LowSpeedPlanGain",
+      "title": "K9 저속 회전 꺾는 양 %(100)",
+      "descr": "새 모델(Scarab) 전용. 저속 좌·우회전(경로 방식이 적용되는 속도)에서 핸들을 꺾는 양을 조절합니다.\n100: 모델이 그린 경로 그대로\n90: 10% 덜 꺾어 조금 크게 돎(안쪽을 너무 파고들 때)\n110: 10% 더 꺾음(바깥으로 밀릴 때)\n고속 주행과 커브에는 영향이 없습니다.",
+      "egroup": "LAT",
+      "etitle": "K9 low-speed turn steering amount %(100)",
+      "edescr": "Scarab only. Scales the plan-based curvature used for low-speed turns. 90: turn 10% wider, 110: 10% tighter. No effect at higher speeds.",
+      "cgroup": "转向",
+      "ctitle": "K9 低速转弯转向量 %(100)",
+      "cdescr": "100: 原始, 90: 转弯更大",
+      "min": 50,
+      "max": 120,
+      "default": 100,
       "unit": 1
     },
     {

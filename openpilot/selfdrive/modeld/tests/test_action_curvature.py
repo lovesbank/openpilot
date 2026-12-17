@@ -131,3 +131,11 @@ def test_k9_plan_steer_blend_and_limit(action_functions):
   assert r.desiredCurvature == pytest.approx(.5 * (.1 / v) + .5 * (.3 / v**2), rel=1e-3)
   big = action_functions.get_action_from_model(_k9_plan_output(2., 0.), previous, .3, .4, .6, 0., .05, plan_steer_speed=15 / 3.6)
   assert big.desiredCurvature == pytest.approx(.2)       # 핸들 끝 근처 곡률로 묶임
+
+
+def test_k9_plan_steer_gain_scales_low_speed_only(action_functions):
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  lo = action_functions.get_action_from_model(_k9_plan_output(.1, 0.), previous, .3, .4, 2.0, 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9)
+  assert lo.desiredCurvature == pytest.approx(.9 * .1 / 2.0, rel=1e-6)
+  hi = action_functions.get_action_from_model(_k9_plan_output(.1, .3), previous, .3, .4, 10., 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9)
+  assert hi.desiredCurvature == pytest.approx(.3 / 100.)
