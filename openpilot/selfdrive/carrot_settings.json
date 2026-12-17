@@ -23,6 +23,7 @@
             "K9AtcGapMode",
             "K9ExitEarly",
             "K9ExitMemMode",
+            "K9NooMode",
             "K9HighwayRampMin",
             "AutoTurnControlHighwaySpeed"
           ]
@@ -5346,6 +5347,22 @@
       "cgroup": "转向",
       "ctitle": "K9 提前进入出口车道(1)",
       "cdescr": "1: 出口车道打开后立即进入",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9NooMode",
+      "title": "K9 NOO 관찰(1)",
+      "descr": "0:끔\n1:기록만. 고속도로에서 분기·진출 2km 전부터 경로 쪽으로 한 차로씩 미리 옮길 수 있는 순간을 로그에 남깁니다(차는 움직이지 않음). 실제 적용은 로그 검증 뒤 따로 추가합니다.",
+      "egroup": "LAT",
+      "etitle": "K9 NOO observer(1)",
+      "edescr": "0: off, 1: log when a pre-lane move toward the route side would be admissible within 2 km of a freeway fork (no steering)",
+      "cgroup": "转向",
+      "ctitle": "K9 NOO 观察(1)",
+      "cdescr": "0: 关, 1: 仅记录",
       "min": 0,
       "max": 1,
       "default": 1,
