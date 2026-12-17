@@ -45,6 +45,7 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 시작 화면 그림
 - openpilot/selfdrive/assets/img_spinner_comma.png: 쏘렌토 사진+g4Pilot 글자 → K9 사진(글자 없음, 번호판 글자 지움). 800x800 투명 배경 형식 그대로. 프로그램 코드는 변경 없음.
+- 2026-12-17 17:55 진욱님 요청(로딩 속도 우선)으로 시작 화면을 영문 "JJ - K9" 글자만으로 변경. 차량 사진·회전 화면은 넣지 않음. 파일: selfdrive/assets/img_spinner_comma.png (800x800, 코드 변경 없음)
 
 ## 2026-12-17 외부 전송 완전 차단
 - k9_privacy.py BLOCK_MANUAL_REPORTS=True 추가: 자동 전송뿐 아니라 직접 누르는 전송(당근웹 로그 보내기, 복구 모드 로그 보내기, 지원 요청 디스코드, 영상·진단 업로드)도 당근·G4 개발자 서버로 보내지 않음.
