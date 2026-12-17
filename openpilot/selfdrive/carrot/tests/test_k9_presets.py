@@ -49,5 +49,11 @@ def test_bool_values_use_bool_api_and_manual_values_are_recorded():
 def test_bundle_2_applies_on_top_of_bundle_1():
   p = FakeParams({"K9PresetVersion": 1, "CustomSteerMax": 409, "AutoTurnControlSpeedTurn": 0, "K9AtcTurnStartDist": 0})
   changed = kp.apply_k9_presets(p)
-  assert sorted(c[0] for c in changed) == ["AutoTurnControlSpeedTurn", "K9AtcTurnStartDist"]
-  assert (p.s["AutoTurnControlSpeedTurn"], p.s["K9AtcTurnStartDist"], p.s["CustomSteerMax"], p.s["K9PresetVersion"]) == (15, 700, 409, 2)
+  assert {"AutoTurnControlSpeedTurn", "K9AtcTurnStartDist"} <= {c[0] for c in changed}
+  assert (p.s["AutoTurnControlSpeedTurn"], p.s["K9AtcTurnStartDist"], p.s["CustomSteerMax"], p.s["K9PresetVersion"]) == (15, 700, 409, kp.PRESETS[-1][0])
+
+
+def test_bundle_3_accel_and_comfort_brake():
+  p = FakeParams({"K9PresetVersion": 2, "CruiseMaxVals0": 180, "CruiseMaxVals3": 95, "CruiseMaxVals4": 80, "ComfortBrake": 220})
+  kp.apply_k9_presets(p)
+  assert (p.s["CruiseMaxVals0"], p.s["CruiseMaxVals1"], p.s["CruiseMaxVals2"], p.s["CruiseMaxVals3"], p.s["CruiseMaxVals4"], p.s["ComfortBrake"]) == (130, 110, 90, 75, 80, 190)
