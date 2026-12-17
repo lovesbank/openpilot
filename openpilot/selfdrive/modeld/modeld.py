@@ -93,7 +93,7 @@ def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                           lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float,
-                          action_min_speed: float = 2.5) -> log.ModelDataV2.Action:
+                          action_min_speed: float = 2.5, plan_steer_speed: float = 0.0) -> log.ModelDataV2.Action:
   plan = model_output['plan'][0]
   desired_accel, should_stop, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
                                                    plan[:,Plan.ACCELERATION][:,0],
@@ -118,6 +118,15 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
       # K9: 시속 9km 아래에서도 실제 속도로 나눠 교차로 저속 회전이 덜 꺾이지 않게 함(K9LowSpeedTurnMin).
       # 속도가 낮을수록 작은 값도 크게 불어나므로 핸들 끝 근처 곡률(0.2 1/m)로 묶음. 시속 9km 이상은 원래 계산 그대로.
       desired_curvature = float(np.clip(model_output['action'][0,0] / (max(action_min_speed, v_ego))**2, -0.2, 0.2))
+    if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78:
+      # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
+      # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
+      # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
+      k9_v = max(v_ego, 0.5)
+      k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+      k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+      k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
+      desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
     #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   desired_velocity_now = smooth_value(desired_velocity_now, prev_action.desiredVelocity, LONG_SMOOTH_SECONDS)
@@ -452,6 +461,7 @@ def main(demo=False):
   vEgoStopping = get_stopping_speed(params)
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
   k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))  # K9: 저속 회전 최저 계산 속도(m/s)
+  k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6  # K9: 이 속도 아래 회전은 경로 방식(m/s)
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
   camera_gap = CameraGapTrace(cloudlog.event)
@@ -465,6 +475,7 @@ def main(demo=False):
       vEgoStopping = get_stopping_speed(params)
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
       k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))
+      k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
       usbgpu_present_now = usbgpu_present()
@@ -595,7 +606,7 @@ def main(demo=False):
         lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping,
-                                     action_min_speed=k9_action_min_speed)
+                                     action_min_speed=k9_action_min_speed, plan_steer_speed=k9_plan_steer_speed)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

@@ -348,6 +348,7 @@
                 "AutoCurveSpeedFactor",
                 "K9CurveLearnMode",
                 "K9LowSpeedTurnMin",
+                "K9LowSpeedPlanSteer",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
@@ -5449,6 +5450,22 @@
       "min": 10,
       "max": 25,
       "default": 10,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9LowSpeedPlanSteer",
+      "title": "K9 저속 회전 경로 방식 속도(15)",
+      "descr": "새 모델(Scarab) 전용. 이 속도(km/h) 아래의 좌·우회전에서는 모델의 행동값 대신 모델이 그린 경로로 핸들 꺾는 양을 정합니다. 시속 3km 서행 회전에서도 조향을 놓치지 않게 하려는 것입니다.\n0: 끔(원래 동작)\n15: 시속 15km 아래는 경로 방식, 15~25km는 두 방식을 섞음, 25km 이상은 원래 동작\n저속에서 핸들이 떨리거나 과하게 꺾이면 0으로 끄세요.",
+      "egroup": "LAT",
+      "etitle": "K9 low-speed turn plan steering speed(15)",
+      "edescr": "Scarab only. Below this speed (km/h) the desired curvature comes from the model plan instead of the action head; blended over the next 10 km/h. 0: off.",
+      "cgroup": "转向",
+      "ctitle": "K9 低速转弯路径方式速度(15)",
+      "cdescr": "0: 关, 15: 低于15km/h按模型路径计算转向",
+      "min": 0,
+      "max": 30,
+      "default": 15,
       "unit": 1
     },
     {

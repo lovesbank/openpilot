@@ -174,3 +174,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 테스트: test_action_curvature.py(K9 항목 추가), test_k9_presets.py.
 
 - 2026-12-17 22시: 묶음 1에 진욱님이 차에서 직접 바꾼 값도 기록(AutoBlinkerControl 1, ModelPathIndicator 켬, K9AtcForkStartDist 700, K9HighwayRampMin 68, AutoTurnControlHighwaySpeed 80). 주행 로그 initData에서 확인한 값.
+
+## 2026-12-17 22:40 저속 좌·우회전은 경로 방식으로 (K9LowSpeedPlanSteer, 기본 15, k9-1.0.0 전용)
+- modeld.py get_action_from_model: 설정 속도(기본 시속 15km) 아래에서는 Scarab 행동값 대신 모델 경로(plan)의 방향 변화로 목표 곡률을 계산(기존 모델이 쓰던 식과 같은 식, 최저 계산 속도 0.5m/s), 15~25km/h는 두 값을 섞음, 25km/h 이상은 원래 계산 그대로. 곡률 ±0.2로 묶음. 0이면 끔.
+- 근거(주행 f6·f7 로그 재계산, 회전 중 표본): 목표 곡률/실제 곡률이 시속 1~3km 1%→137%(표본 36), 3~5km 1%→87%, 5~9km 78%→100%, 9~15km 82%→97%, 15~25km 89%→90%. 오차 RMS 0.171→0.036(3~5km).
+- 직진 저속 흔들림(목표 곡률 표준편차): 1~3km 0.0008→0.0018, 3~9km 0.0034→0.0046, 9~25km 0.0032→0.0020.
+- 주의: 표본의 회전은 대부분 진욱님이 손으로 돌린 구간이라, 모델 경로가 손의 회전을 따라간 효과가 섞여 있을 수 있음. 실차 미검증.
+- 테스트: test_action_curvature.py 에 K9 항목 3종 추가. tools/k9_sim/lowturn.py(로그에서 저속 회전 표 뽑기).
