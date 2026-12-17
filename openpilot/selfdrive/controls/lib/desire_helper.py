@@ -172,6 +172,7 @@ class DesireHelper:
     self._k9_mem_prev_lc = LaneChangeState.off
     # K9 NOO: 분기 2km 전부터 경로 쪽으로 미리 차로 옮기기 (0 끔, 1 기록만, 2 화면 예고 2초 뒤 차선변경 요청)
     self._k9_noo_frames = 0
+    self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
     self.k9NooMode = 0
     self.k9_noo = NooObserver()
 
@@ -665,11 +666,14 @@ class DesireHelper:
     # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
     # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
     self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
+    k9_avoid_remote = self._k9_avoid_auto(carstate, carrotMan, radarState, lateral_active)
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
     k9_noo_remote = self._k9_noo_observe(carstate, carrotMan, radarState, lateral_active, earlier_exit)
     self._k9_noo_frames = max(0, self._k9_noo_frames - 1)
+    if k9_avoid_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
+      remote = k9_avoid_remote          # K9: 정지 차량을 피해 옆 차로로(모드 3, 고속도로에서만). 기존 원격 차선변경 경로 사용
     if k9_noo_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
       # 기존 '원격 차선변경 요청'과 같은 경로로 넣는다. 옆 차·사각지대·차선 종류 확인은 그 경로가 다시 한다.
       remote = k9_noo_remote
@@ -1165,6 +1169,34 @@ class DesireHelper:
       k9_parts.append(edge_log)
     self.desireLog = base_log + "".join(f" |{p}" for p in k9_parts)
     return self.desire
+
+  def _k9_avoid_auto(self, carstate, carrotMan, radarState, lateral_active):
+    """K9 앞차 회피 모드 3: '정지 차량, 왼쪽/오른쪽으로' 알림이 1초 이어지고 그쪽 차로가 계속 안전하면 차선변경을 요청한다.
+    고속도로(티맵 제한속도 100 이상)에서만. 일반도로는 왼쪽이 반대 방향 차로일 수 있고 K9는 차선 색을 구분하지 못해 알림만 한다."""
+    try:
+      p = self.k9Prompt if self._k9_prompt_frames > 0 else ""
+      if self.k9LeadAvoidMode < 3 or not p.startswith("stopped:") or not lateral_active or self.lane_change_state != LaneChangeState.off:
+        self._k9_avoid_wait = 0
+        return None
+      left = p.endswith("laneLeft")
+      side = self.left if left else self.right
+      highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100
+      bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
+      ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
+            side.lane_available and side.lane_change_available and not bsd and side.bsd_hold_counter == 0 and
+            not side.side_object_detected and target_front_clear(radarState, left=left) and
+            not carstate.steeringPressed and not carstate.leftBlinker and not carstate.rightBlinker and
+            not getattr(carstate, 'cruiseCancelState', False))
+      self._k9_avoid_wait = self._k9_avoid_wait + 1 if ok else 0
+      if self._k9_avoid_wait >= int(1.0 / DT_MDL):
+        self._k9_avoid_wait = 0
+        self._k9_prompt_frames = 0
+        self.k9AvoidLog = f"K9AV:AUTO:{'laneLeft' if left else 'laneRight'}"
+        self._k9_log_frames = int(3.0 / DT_MDL)
+        return 'laneLeft' if left else 'laneRight'
+    except Exception:
+      self._k9_avoid_wait = 0
+    return None
 
   def _k9_noo_observe(self, carstate, carrotMan, radarState, lateral_active, earlier_exit):
     """K9 NOO. 모드 1은 기록만, 모드 2는 시작 순간에 'laneLeft'/'laneRight'를 돌려준다. 분기 안내가 없으면 바로 끝난다."""
