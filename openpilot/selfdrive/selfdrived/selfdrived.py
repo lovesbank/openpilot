@@ -387,6 +387,14 @@ class SelfdriveD:
     except Exception:
       pass
 
+    # K9 NOO: 미리 차로 옮기기 예고
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog
+      if " |K9NOOP:" in k9_log:
+        self.events.add(EventName.k9NooLeft if k9_log.split(" |K9NOOP:", 1)[1][:1] == 'L' else EventName.k9NooRight)
+    except Exception:
+      pass
+
     # K9: 경로 차선변경(진출·회전 준비)이 1초 넘게 대기 중이면 화면에 알림
     try:
       k9_atc = str(self.sm['carrotMan'].atcType) if self.sm.alive['carrotMan'] else ''

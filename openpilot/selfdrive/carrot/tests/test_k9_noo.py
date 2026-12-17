@@ -15,7 +15,11 @@ def run(o, n=1, **kw):
 def test_k9_noo_observer():
   o = NooObserver()
   assert run(o) == "K9NOO:R:1500:OK"
-  assert run(o, 25).endswith(":GO")                      # 1초 넘게 유지되면 GO
+  assert run(o, 25).endswith(":GO") and o.notice and not o.start      # 1초 넘게 유지되면 예고
+  r = [run(o) for _ in range(45)]
+  assert any(x.endswith(":START") for x in r) and r[-1].endswith(":COOL")   # 예고 2초 뒤 한 번 시작, 그 뒤 10초 쉼
+  o.cool_t = 0.0
+  assert run(o, dist=100.0).endswith(":NEAR")
   assert run(o, bsd=True).endswith(":BSD") and run(o).endswith(":OK")   # 끊기면 다시 1초 확인
   assert run(o, line_raw=1).endswith(":SOLID")
   assert run(o, lane_seen_frames=3).endswith(":NOLINE")

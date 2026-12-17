@@ -170,7 +170,8 @@ class DesireHelper:
     self._k9_mem_edge = deque(maxlen=int(5.0 / DT_MDL))   # 최근 5초 도로 끝 거리
     self._k9_mem_log_frames = 0
     self._k9_mem_prev_lc = LaneChangeState.off
-    # K9 NOO 관찰기: 분기 2km 전부터 미리 차로를 옮길 수 있는지 기록만 한다 (0 끔, 1 기록)
+    # K9 NOO: 분기 2km 전부터 경로 쪽으로 미리 차로 옮기기 (0 끔, 1 기록만, 2 화면 예고 2초 뒤 차선변경 요청)
+    self._k9_noo_frames = 0
     self.k9NooMode = 0
     self.k9_noo = NooObserver()
 
@@ -667,7 +668,12 @@ class DesireHelper:
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
-    self._k9_noo_observe(carstate, carrotMan, radarState, lateral_active, earlier_exit)
+    k9_noo_remote = self._k9_noo_observe(carstate, carrotMan, radarState, lateral_active, earlier_exit)
+    self._k9_noo_frames = max(0, self._k9_noo_frames - 1)
+    if k9_noo_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
+      # 기존 '원격 차선변경 요청'과 같은 경로로 넣는다. 옆 차·사각지대·차선 종류 확인은 그 경로가 다시 한다.
+      remote = k9_noo_remote
+      self._k9_noo_frames = int(1.0 / DT_MDL)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
     confirmed_driver = bool(lever or physical_stalk_press or
@@ -692,7 +698,8 @@ class DesireHelper:
     atc_lane_change_manual_only = (
       atc_lane_change_requested and
       not driver_enabled and
-      self.atc_type in ("fork left", "atc left")
+      self.atc_type in ("fork left", "atc left") and
+      self._k9_noo_frames == 0   # K9 NOO(모드 2)가 예고 뒤 요청한 이동은 운전자 확인 없이 허용
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Re-evaluate the complete admission, not just the one-frame dashed edge.
@@ -1148,6 +1155,8 @@ class DesireHelper:
       k9_parts.append(self.k9AvoidLog)
     if self.k9_noo.log:
       k9_parts.append(self.k9_noo.log)
+    if self.k9NooMode >= 2 and self.k9_noo.notice:
+      k9_parts.append(f"K9NOOP:{self.k9_noo.side}")   # 화면 예고용
     if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
       self._k9_mem_log_frames -= 1
       k9_parts.append(f"K9XM:{self.k9_exit_mem.state}")
@@ -1158,17 +1167,19 @@ class DesireHelper:
     return self.desire
 
   def _k9_noo_observe(self, carstate, carrotMan, radarState, lateral_active, earlier_exit):
-    """K9 NOO 관찰(기록 전용). 차선변경 판단에 영향을 주지 않는다. 분기 안내가 없으면 바로 끝난다."""
+    """K9 NOO. 모드 1은 기록만, 모드 2는 시작 순간에 'laneLeft'/'laneRight'를 돌려준다. 분기 안내가 없으면 바로 끝난다."""
     noo = self.k9_noo
     if self.k9NooMode <= 0:
       noo.log = ""
-      return
+      noo.notice = False
+      return None
     try:
       atc_type = str(getattr(carrotMan, "atcType", ""))
       if "fork" not in atc_type and "atc" not in atc_type:
         noo.log = ""
         noo.ok_t = 0.0
-        return
+        noo.notice = False
+        return None
       left = "left" in atc_type
       side = self.left if left else self.right
       highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100 and carstate.vEgo > 60 / 3.6
@@ -1176,10 +1187,16 @@ class DesireHelper:
       running = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
       noo.update(DT_MDL, atc_type, float(getattr(carrotMan, "xDistToTurn", 0) or 0), highway, bool(lateral_active), running,
                  bool(earlier_exit), self._is_last_lane(side), int(side.lane_line_info_raw), int(side.lane_exist_count.counter),
-                 bool(side.lane_available), bsd, int(side.bsd_hold_counter), bool(side.side_object_detected),
-                 bool(target_front_clear(radarState, left=left)), bool(carstate.steeringPressed))
+                 bool(side.lane_available and side.lane_change_available), bsd, int(side.bsd_hold_counter),
+                 bool(side.side_object_detected), bool(target_front_clear(radarState, left=left)),
+                 bool(carstate.steeringPressed or abs(carstate.steeringAngleDeg) > 15.0 or
+                      getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker))
+      if self.k9NooMode >= 2 and noo.start and self.lane_change_state == LaneChangeState.off:
+        return 'laneLeft' if left else 'laneRight'
     except Exception:
       noo.log = ""
+      noo.notice = False
+    return None
 
   def _k9_exit_memory(self, carrotMan, side, dist):
     """K9 나들목 기억(기록 전용). 진출 차로가 열려 실제로 들어간 지점을 GPS로 저장하고, 다음 통과 때 로그에 표시한다.

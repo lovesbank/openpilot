@@ -1195,6 +1195,19 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
   },
+  # K9 NOO: 미리 차로 옮기기 2초 전 예고(운전자가 뒤를 확인하고, 원치 않으면 핸들을 잡으면 취소)
+  EventName.k9NooLeft: {
+    ET.WARNING: Alert(
+      "곧 왼쪽으로 차로 변경", "뒤를 확인하세요 · 핸들을 잡으면 취소",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+  EventName.k9NooRight: {
+    ET.WARNING: Alert(
+      "곧 오른쪽으로 차로 변경", "뒤를 확인하세요 · 핸들을 잡으면 취소",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
   EventName.k9ExitWaitLeft: {
     ET.WARNING: Alert(
       "왼쪽 이동 준비 중", "차로가 열리고 안전하면 자동으로 이동합니다",
