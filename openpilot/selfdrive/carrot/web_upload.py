@@ -126,6 +126,9 @@ async def create_web_upload_session(
   metadata: Mapping[str, Any],
   purpose: str = "dashcam",
 ) -> str:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS
+  if BLOCK_MANUAL_REPORTS:
+    raise RuntimeError("K9: external upload disabled")
   timeout = ClientTimeout(total=12)
   async with ClientSession(timeout=timeout) as session:
     async with session.post(api_url(base_url, "session"), json=_session_payload(metadata, purpose)) as resp:
@@ -146,6 +149,9 @@ def create_web_upload_session_sync(
   post: Callable[..., Any],
   purpose: str = "tmux",
 ) -> str:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS
+  if BLOCK_MANUAL_REPORTS:
+    raise RuntimeError("K9: external upload disabled")
   response = post(
     api_url(base_url, "session"),
     json=_session_payload(metadata, purpose),
@@ -220,6 +226,9 @@ async def upload_folder_to_web(
   filenames: Sequence[str] | None = None,
   on_progress: Callable[[str, int, int, int], None] | None = None,
 ) -> bool:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS
+  if BLOCK_MANUAL_REPORTS:
+    return False  # K9: 외부 업로드 꺼짐
   def check_cancel() -> None:
     if should_cancel and should_cancel():
       raise RuntimeError("upload canceled")
