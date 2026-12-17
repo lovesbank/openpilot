@@ -163,3 +163,6 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 웹 도구 표시 문구 (k9-1.0.0 전용)
 - web/js/translations/ko.js: "내부 모델: CD210 고정" → "내부 모델: Scarab (openpilot 1.0)". 고정 문구라서 새 모델에서도 CD210으로 보이던 것을 바로잡음. 동작 변경 없음.
+
+## 2026-12-17 주행 화면 우측 상단 차량 그림을 K9로 교체 (진욱님 요청)
+- openpilot/selfdrive/assets/img_chffr_wheel.png, selfdrive/carrot/web/assets/img_chffr_wheel.png (365x365, 배경 투명). 기존 흰색 SUV 그림 → 시작 화면과 같은 검은 K9. 코드 변경 없음.
