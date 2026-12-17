@@ -88,6 +88,7 @@
               "zh": "自动巡航",
               "params": [
                 "AutoCruiseControl",
+                "K9AutoCruiseStartOff",
                 "SoftHoldOnCancel",
                 "AutoGasTokSpeed",
                 "AutoGasCancelSpeed",
@@ -2214,6 +2215,22 @@
       "min": 0,
       "max": 3,
       "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "오토크루즈",
+      "name": "K9AutoCruiseStartOff",
+      "title": "K9 오토크루즈 꺼진 채 시작(1)",
+      "descr": "1:시동 직후 오토크루즈가 꺼진 상태로 시작(핸들 RES·SET·+/- 로 켜고 CANCEL로 끔)\n0:켜진 상태로 시작(원래 동작)",
+      "egroup": "AUTOCRUISE",
+      "etitle": "K9 start with auto cruise off(1)",
+      "edescr": "1: start in CANCEL state (RES/SET/+/- to enable), 0: original",
+      "cgroup": "自动巡航",
+      "ctitle": "K9 启动时关闭自动巡航(1)",
+      "cdescr": "1: 启动时为取消状态, 0: 原始",
+      "min": 0,
+      "max": 1,
+      "default": 1,
       "unit": 1
     },
     {
