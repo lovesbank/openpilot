@@ -2126,7 +2126,9 @@ class CarrotServ:
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
     if getattr(self, 'k9_on_highway', False) and getattr(self, 'k9HighwayRampMin', 0) > 0:
-      route_speed = max(route_speed, self.k9HighwayRampMin)  # K9: 고속도로에서는 지도 경로 감속도 최저 속도 아래로 안 내림(급한 커브는 비전 커브 속도가 담당)
+      # K9: 고속도로에서는 지도 경로 감속을 최저 속도 아래로 덜 내림. 단 지도가 급한 커브라고 한 곳은 지도 값 + 10km/h 까지만 올림
+      # (급한 회전 램프 앞에서 미리 줄이는 여유를 남김. 커브 안 속도는 비전 커브 속도가 횡가속 상한으로 담당)
+      route_speed = max(route_speed, min(self.k9HighwayRampMin, route_speed + 10))
     if self.turnSpeedControlMode == 2:
       if -500 < self.xDistToTurn < 500:
         speed_n_sources.append((route_speed, "route"))
