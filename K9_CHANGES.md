@@ -50,3 +50,6 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - k9_privacy.py BLOCK_MANUAL_REPORTS=True 추가: 자동 전송뿐 아니라 직접 누르는 전송(당근웹 로그 보내기, 복구 모드 로그 보내기, 지원 요청 디스코드, 영상·진단 업로드)도 당근·G4 개발자 서버로 보내지 않음.
 - 고친 파일: carrot_man.py, web_upload.py, recovery/server.py, server/services/support_discord.py, server/services/vision_diag.py, server/features/dashcam/upload.py
 - 참고: 원본 자동 시험 중 "업로드가 실제로 나가는지" 확인하는 시험(test_web_upload*, test_g4_upload, test_recovery_discord)은 의도대로 실패함. 다시 켜려면 BLOCK_MANUAL_REPORTS=False.
+
+## 2026-12-17 길가 정차 차량 비켜가기: 연구 자료·CAN 실측 반영
+- desire_lib/edge_avoid.py: 옆 간격을 속도에 따라 0.6~1.0m, 최소 간격 0.35~0.6m, 대상 범위 0.6m, 횡가속 상한 0.9, 저속 확인 0.8초, 레이더 값 0.2초 정지 시 시작 안 함, 최대로 비켜도 간격 부족하면 알림. 기본값은 계속 모드 1(기록만). 근거: K9_EDGE_RESEARCH_20261217.md

@@ -7,6 +7,13 @@
       간격이 부족하면(차선이 막힘) 비켜가지 않고 '막힘'으로 알린다(차선 변경은 운전자가 레버로).
 출력: 곡률 보정값(1/m, 왼쪽 +). 모드 1에서는 계산만 하고 0을 낸다.
 
+근거(2026-12-17 조사·측정, 보고서 K9_EDGE_RESEARCH_20261217.md):
+  - 옆 간격은 속도에 따라 넓힌다(저속 0.6m → 고속 1.0m). 간격을 못 지키면 비켜가지 않고 알린다.
+  - 사람 운전자는 길가 물체가 선에서 약 0.6m 떨어지면 절반만, 1.8m 이상이면 거의 비키지 않는다 → 대상 범위 0.6m.
+  - 승객이 편안한 옆 방향 가속 한도 약 0.98m/s² → 상한 0.9.
+  - K9 레이더 물체는 50ms마다 갱신(최대 공백 62ms). 저속에서는 레이더의 멈춤 판별이 흔들리므로 확인 시간을 늘린다.
+    레이더 값이 0.2초 넘게 그대로면(갱신 4회 누락) 새로 시작하지 않는다.
+
 외부 의존성 없음: 차량 코드와 로그 재생에서 똑같이 쓴다. 수치는 출발값이며 실제 장면 로그로 조정 필요.
 좌표: 모델 기준(x 앞 +, y 오른쪽 +). 레이더 yRel(왼쪽 +)은 호출하는 쪽에서 부호를 바꿔 넣는다.
 """
@@ -24,9 +31,13 @@ class EdgeConfig:
   max_speed: float = 110 * KPH
   veh_half: float = 0.95         # 정차 차량 반폭
   ego_half: float = 0.95         # 내 차 반폭(K9 전폭 약 1.9m)
-  clear_margin: float = 0.6      # 원하는 옆 간격
-  min_margin: float = 0.35       # 이보다 좁으면 비켜가기 대신 '막힘'
-  edge_zone: float = 0.3         # 차선 선 바깥 이 거리 안이면 대상
+  clear_margin: float = 0.6      # 원하는 옆 간격(저속)
+  clear_margin_hi: float = 1.0   # 원하는 옆 간격(고속)
+  min_margin: float = 0.35       # 이보다 좁으면 비켜가기 대신 '막힘'(저속)
+  min_margin_hi: float = 0.6     # 같은 뜻(고속)
+  margin_v_lo: float = 30 * KPH  # 이 속도 이하는 저속 값
+  margin_v_hi: float = 80 * KPH  # 이 속도 이상은 고속 값
+  edge_zone: float = 0.6         # 차선 선 바깥 이 거리 안이면 대상
   max_offset: float = 0.8        # 최대 비켜가기 폭
   lead_prob: float = 0.5
   stat_v: float = 1.0            # 지면 속도 이하이면 멈춤
@@ -35,14 +46,16 @@ class EdgeConfig:
   look_min: float = 5.0
   look_t: float = 6.0            # 이 시간 안에 도달할 물체만
   look_max: float = 90.0
-  confirm_s: float = 0.5         # 확인 시간
+  confirm_s: float = 0.5         # 확인 시간(레이더 갱신 10회)
+  confirm_s_low: float = 0.8     # 저속(30km/h 이하) 확인 시간(레이더 갱신 16회)
+  radar_stale_s: float = 0.2     # 레이더 값이 이 시간 넘게 그대로면 새로 시작하지 않음
   obj_len: float = 4.5           # 지나갔다고 볼 거리(차 길이)
   pass_margin: float = 3.0
   offset_rate: float = 0.6       # 비켜가기 폭 변화 속도 m/s
   preview_t: float = 2.5
   kp: float = 2.5
   ki: float = 1.2                # 기본 차선 유지가 중앙으로 되돌리는 힘을 이겨 목표 위치에 도달하게 함(시뮬레이션으로 조정)
-  max_lat_acc: float = 1.0       # 보정으로 생기는 횡가속 상한
+  max_lat_acc: float = 0.9       # 보정으로 생기는 횡가속 상한(편안함 한도 약 0.98 아래)
   min_lane_prob: float = 0.5
 
 
@@ -93,6 +106,14 @@ class EdgeAvoider:
     self.i_term = 0.0
     self.state = 'idle'
     self.blocked_side = ''
+    self._radar_sig = None
+    self._radar_same_t = 0.0
+
+  def margins(self, v_ego):
+    """속도에 따른 (원하는 옆 간격, 최소 옆 간격)."""
+    c = self.cfg
+    f = min(1.0, max(0.0, (v_ego - c.margin_v_lo) / max(c.margin_v_hi - c.margin_v_lo, 0.1)))
+    return c.clear_margin + f * (c.clear_margin_hi - c.clear_margin), c.min_margin + f * (c.min_margin_hi - c.min_margin)
 
   def reset(self):
     self.target = None
@@ -101,6 +122,7 @@ class EdgeAvoider:
 
   def _candidates(self, x: EdgeInput):
     c = self.cfg
+    clear_margin, min_margin = self.margins(x.v_ego)
     look = min(c.look_max, max(c.look_min + 10.0, x.v_ego * c.look_t + 15.0))
     out = []
     for prob, lx, ly, lv in x.leads:
@@ -117,7 +139,7 @@ class EdgeAvoider:
         if inner >= yr + c.edge_zone:
           continue       # 갓길 충분히 바깥: 대상 아님
         free = inner - yl
-        want = inner - c.clear_margin - c.ego_half        # 내 차 중심 목표(모델 좌표)
+        want = inner - clear_margin - c.ego_half        # 내 차 중심 목표(모델 좌표)
         want = max(want, yl + c.ego_half)                 # 왼쪽 선을 넘지 않음
         side = 'R'
       else:              # 왼쪽 물체(중앙분리대 쪽 정차, 일방통행 등)
@@ -125,15 +147,17 @@ class EdgeAvoider:
         if inner <= yl - c.edge_zone:
           continue
         free = yr - inner
-        want = inner + c.clear_margin + c.ego_half
+        want = inner + clear_margin + c.ego_half
         want = min(want, yr - c.ego_half)
         side = 'L'
-      blocked = free < 2 * c.ego_half + c.min_margin
+      blocked = free < 2 * c.ego_half + min_margin
       off = want - center
       t_avail = max(0.0, lx / max(x.v_ego, 1.0) - 1.5)          # 조향 반응 여유 1.5초 제외
       reach = min(abs(off), c.offset_rate * t_avail)            # 그 시간에 비킬 수 있는 폭
       gap_now = (inner - center - c.ego_half) if side == 'R' else (center - inner - c.ego_half)
-      late = gap_now + reach < c.min_margin                    # 시간 부족(처음 확인할 때 한 번만 판단)
+      late = gap_now + reach < min_margin                    # 시간 부족(처음 확인할 때 한 번만 판단)
+      # 최대로 비켜도(시뮬레이션상 실제 이동은 목표의 약 80%) 최소 간격이 안 나오면 비켜가지 않고 알린다
+      blocked = blocked or gap_now + 0.8 * min(abs(off), c.max_offset) < min_margin
       if side == 'R':
         off = min(0.0, max(-c.max_offset, off))
       else:
@@ -149,6 +173,14 @@ class EdgeAvoider:
       self.target.x -= x.v_ego * x.dt     # 보이지 않아도 지나갈 때까지 추적
       if self.target.x < -(c.obj_len + c.pass_margin):
         self.target = None                 # 지나감
+    # 레이더 값이 그대로 멈춰 있는지(통신 끊김·지연) 확인
+    sig = tuple(round(d, 2) for d, _, _ in x.radar)
+    if x.radar and sig == self._radar_sig and x.v_ego > 3.0:
+      self._radar_same_t += x.dt
+    else:
+      self._radar_same_t = 0.0
+    self._radar_sig = sig
+    radar_fresh = self._radar_same_t <= c.radar_stale_s
     gate_ok = (c.mode > 0 and x.lat_active and not x.lane_change_active and not x.driver_steering and
                c.min_speed <= x.v_ego <= c.max_speed and min(x.lane_probs) >= c.min_lane_prob)
     if not gate_ok:
@@ -157,7 +189,7 @@ class EdgeAvoider:
       # 차선 인식이 잠깐 약해지는 정도면(차 옆을 지날 때 흔함) 확인된 목표는 유지
       self.state = 'hold' if (self.target is not None and self.target.confirmed) else 'gate'
     else:
-      cands = self._candidates(x)
+      cands = self._candidates(x) if radar_fresh else []
       t = self.target
       if t is not None:
         match = [k for k in cands if k.side == t.side and abs(k.x - t.x) < 8.0]
@@ -174,7 +206,7 @@ class EdgeAvoider:
         k = min(cands, key=lambda z: z.x)
         self.target = k
       t = self.target
-      if t is not None and not t.confirmed and t.seen_t >= c.confirm_s:
+      if t is not None and not t.confirmed and t.seen_t >= (c.confirm_s_low if x.v_ego <= c.margin_v_lo else c.confirm_s):
         t.confirmed = True
       if t is not None and t.confirmed:
         if t.blocked or t.late:
