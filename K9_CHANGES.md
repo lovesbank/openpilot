@@ -67,3 +67,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 실주행 로그(2026-12-17 k9 브랜치 16분): 파이썬 오류·멈춘 프로세스 없음, K9 판단 기록 정상.
 
 - 2026-12-17 16:16 진욱님 요청으로 K9AutoCruiseStartOff 기본값을 1 → 0으로 변경(켜진 상태로 시작 = 원래 동작). 꺼진 채 시작을 원하면 오토크루즈 메뉴에서 1로.
+
+## 2026-12-17 아이디어 구현(1·3·4·5번, 2번 제외)
+- 1번 내 운전 배우기: selfdrive/carrot/k9_curve_learn.py(반경별 옆 방향 가속 학습) + carrot_man.py(_k9_curve_learn) + curve_speed.py(budget_fn). 설정 K9CurveLearnMode(0 끔, 1 배우기만[기본], 2 적용), 자료 K9CurveLearnData. 적용은 같은 반경대 자료 5개 이상, 상한 2.15·하한 1.2.
+- 3번 분기 차선변경 시작 거리 자동: selfdrive/carrot/k9_exit_assist.py + carrot_serv.py. 설정 K9AtcForkAuto(기본 0). 카메라가 본 도로 끝 거리로 남은 차로 수 계산, 차로당 12초. 티맵 현재 차로 값은 실제와 안 맞아 쓰지 않음.
+- 4번 진출 틈 만들기: k9_exit_assist.GapMaker + carrot_serv.py(속도 원인 k9gap). 설정 K9AtcGapMode(0 끔, 1 판단만[기본], 2 감속 적용: 8km/h, 최저 60, 15초까지).
+- 5번 주행 성적표: 분석 도구 tools/drive_report.py(브랜치 밖, PC·클라우드). 내 운전 배우기 오프라인 분석: tools/learn_my_driving.py
+- 시험: tools/test_k9_new.py 통과, 기존 자동 시험 결과 변경 없음. 실차 검증 전.

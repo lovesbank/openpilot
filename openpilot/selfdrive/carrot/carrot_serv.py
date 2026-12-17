@@ -365,6 +365,10 @@ class CarrotServ:
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     # K9: 고속도로·자동차전용도로 분기에서 ATC 차선변경을 시작하는 거리(m). 0이면 원래 값(제한속도별 160~350m).
     self.k9AtcForkStartDist = min(1500, max(0, self._get_int_param("K9AtcForkStartDist", 0)))
+    # K9: 분기 차선변경 시작 거리 자동 계산(카메라가 본 남은 차로 수 기준). 0 끔, 1 켬
+    self.k9AtcForkAuto = self._get_int_param("K9AtcForkAuto", 0)
+    # K9: 진출 차선변경이 옆 차 때문에 대기할 때 틈 만들기. 0 끔, 1 판단만 기록, 2 감속 적용
+    self.k9AtcGapMode = self._get_int_param("K9AtcGapMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -1667,6 +1671,18 @@ class CarrotServ:
     start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])
     # K9: 분기(좌·우)만, 고속도로·자동차전용도로로 확인된 경우만 더 일찍 시작. 차선변경 안전 조건은 그대로.
     k9_fork_start = getattr(self, "k9AtcForkStartDist", 0)
+    self.k9_fork_auto_dist = 0.0
+    if getattr(self, "k9AtcForkAuto", 0) > 0 and controlled_access and x_turn_info in (3, 4):
+      try:
+        from openpilot.selfdrive.carrot.k9_exit_assist import lanes_to_side, fork_start_dist
+        md = sm['modelV2']
+        side = 1 if x_turn_info == 4 else 0          # 오른쪽 분기면 오른쪽 도로 끝
+        if sm.alive['modelV2'] and len(md.roadEdges) == 2 and len(md.roadEdgeStds) == 2 and len(md.roadEdges[side].y):
+          lanes = lanes_to_side(abs(float(md.roadEdges[side].y[0])), float(md.roadEdgeStds[side]))
+          self.k9_fork_auto_dist = fork_start_dist(v_ego_kph / 3.6, lanes)
+          k9_fork_start = max(k9_fork_start, self.k9_fork_auto_dist)
+      except Exception:
+        self.k9_fork_auto_dist = 0.0
     start_fork_only = max(start_fork_dist, k9_fork_start) if (k9_fork_start > 0 and controlled_access) else start_fork_dist
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])
     turn_info_mapping = {
@@ -2093,6 +2109,32 @@ class CarrotServ:
       #self.debugText = ""
       pass
 
+    # K9: 진출 차선변경이 옆 차 때문에 대기 중이면 틈 만들기(모드 2에서만 속도에 반영)
+    k9_gap_speed = 250
+    try:
+      if getattr(self, "k9AtcGapMode", 0) > 0 and self.atcType in ("fork right", "fork left"):
+        if getattr(self, "_k9_gap", None) is None:
+          from openpilot.selfdrive.carrot.k9_exit_assist import GapMaker
+          self._k9_gap = GapMaker(); self._k9_gap_t = now; self._k9_gap_state = 'idle'
+        from openpilot.cereal import log as _k9log
+        _lc = sm['modelV2'].meta.laneChangeState
+        _objs = sm['radarState'].leadsRight if self.atcType == "fork right" else sm['radarState'].leadsLeft
+        _t = self._k9_gap.update(min(0.5, max(0.0, now - self._k9_gap_t)), atc_controlled_access,
+                                 _lc == _k9log.LaneChangeState.preLaneChange,
+                                 _lc in (_k9log.LaneChangeState.laneChangeStarting, _k9log.LaneChangeState.laneChangeFinishing),
+                                 [(float(o.dRel), float(o.vRel)) for o in _objs] if sm.alive['radarState'] else [],
+                                 float(v_ego_kph), float(self.xDistToTurn))
+        self._k9_gap_t = now
+        if self._k9_gap.state != self._k9_gap_state:
+          self._k9_gap_state = self._k9_gap.state
+          print(f"[carrot_serv] K9 gap: {self._k9_gap.state} target={_t} v={v_ego_kph:.0f} dist={self.xDistToTurn}")
+        if _t is not None and self.k9AtcGapMode >= 2:
+          k9_gap_speed = _t
+      elif getattr(self, "_k9_gap", None) is not None:
+        self._k9_gap = None
+    except Exception:
+      k9_gap_speed = 250
+
     atc_mode = self.vehicleNaviAtcMode if self._use_vehicle_navi_atc_settings() else self.autoTurnControl
     if atc_mode not in [2, 3]:    # auto turn speed control
       atc_desired = atc_desired_next = 250
@@ -2112,6 +2154,7 @@ class CarrotServ:
     atc_source = "hda_atc" if self.vehicle_navi_tbt_active else "atc"
     speed_n_sources = [
       (atc_desired, atc_source),
+      (k9_gap_speed, "k9gap"),
       (atc_desired_next, "atc2"),
       (sdi_speed, sdi_source),
       (vehicle_section_zone_speed, "hda_section"),

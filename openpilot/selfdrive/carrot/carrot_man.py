@@ -278,6 +278,11 @@ class CarrotMan:
     self.remote_addr = None
 
     self.vision_curve_speed = VisionCurveSpeed()
+    # K9: 내 운전 배우기(커브 옆 방향 가속을 반경별로 학습). 모드 0 끔, 1 배우기만, 2 적용
+    self.k9_curve_learn_mode = 0
+    self.k9_curve_learner = None
+    self._k9_learn_last_t = None
+    self._k9_learn_count = 0
     self.carrot_curve_speed_params()
 
     self.is_running = True
@@ -1270,12 +1275,44 @@ class CarrotMan:
       return self.vision_curve_speed.update(None, time.monotonic())
     return self.vturn_speed(sm['carState'], sm)
 
+  def _k9_curve_learn(self, CS, sm):
+    """K9 내 운전 배우기: 운전자가 속도를 정해 지나간 커브를 기록. 적용할 함수(없으면 None)를 돌려준다."""
+    try:
+      if self.k9_curve_learner is None:
+        from openpilot.selfdrive.carrot.k9_curve_learn import CurveLearner
+        self.k9_curve_learn_mode = self.params.get_int("K9CurveLearnMode")
+        data = self.params.get("K9CurveLearnData")
+        self.k9_curve_learner = CurveLearner(data.decode() if isinstance(data, bytes) else (data or ""))
+      self._k9_learn_count += 1
+      if self._k9_learn_count % 100 == 0:
+        self.k9_curve_learn_mode = self.params.get_int("K9CurveLearnMode")
+      if self.k9_curve_learn_mode <= 0:
+        return None
+      now = time.monotonic()
+      dt = 0.0 if self._k9_learn_last_t is None else min(0.5, now - self._k9_learn_last_t)
+      self._k9_learn_last_t = now
+      model = sm['modelV2']
+      if sm.alive['modelV2'] and len(model.orientationRate.z) and len(model.velocity.x) and CS.vEgo > 1.0:
+        curvature = float(model.orientationRate.z[0]) / max(float(CS.vEgo), 1.0)
+        long_active = bool(sm['carControl'].longActive) if sm.alive['carControl'] else False
+        driver_speed = bool(CS.gasPressed) or not long_active
+        if self.k9_curve_learner.update(dt, float(CS.vEgo), curvature, driver_speed, bool(CS.brakePressed)):
+          self.params.put_nonblocking("K9CurveLearnData", self.k9_curve_learner.dump())
+          print(f"[carrot_man] K9 curve learn: {self.k9_curve_learner.last}")
+      return self.k9_curve_learner.budget if self.k9_curve_learn_mode >= 2 else None
+    except Exception as e:
+      if self._k9_learn_count % 200 == 1:
+        print(f"[carrot_man] K9 curve learn error: {e!r}")
+      return None
+
   def vturn_speed(self, CS, sm):
+    k9_budget_fn = self._k9_curve_learn(CS, sm)
     result = curve_speed(sm['modelV2'], CS.vEgo, self.autoCurveSpeedFactor,
                          self.carrot_serv.autoCurveSpeedLowerLimit,
                          speed_ratio=CS.vCluRatio, a_ego=CS.aEgo,
                          highway_floor_kph=(getattr(self.carrot_serv, 'k9HighwayRampMin', 0)
-                                            if getattr(self.carrot_serv, 'k9_on_highway', False) else 0.0))
+                                            if getattr(self.carrot_serv, 'k9_on_highway', False) else 0.0),
+                         budget_fn=k9_budget_fn)
     return self.vision_curve_speed.update(result, time.monotonic(), model_time=sm.logMonoTime['modelV2'])
 
   def carrot_navi_thread(self):
