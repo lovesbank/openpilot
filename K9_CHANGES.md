@@ -153,3 +153,6 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 시작 화면: K9 사진 + 아래 글자 "JJ - K9" 로 복원 (진욱님 요청)
 - openpilot/selfdrive/assets/img_spinner_comma.png 를 c3c817a 때 그림(800x800, 약 210KB)으로 되돌림. 코드 변경 없음.
+
+## 2026-12-17 주행 화면 우측 상단 차량 그림을 K9로 교체 (진욱님 요청)
+- openpilot/selfdrive/assets/img_chffr_wheel.png, selfdrive/carrot/web/assets/img_chffr_wheel.png (365x365, 배경 투명). 기존 흰색 SUV 그림 → 시작 화면과 같은 검은 K9. 코드 변경 없음.
