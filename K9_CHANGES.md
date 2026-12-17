@@ -166,3 +166,9 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 주행 화면 우측 상단 차량 그림을 K9로 교체 (진욱님 요청)
 - openpilot/selfdrive/assets/img_chffr_wheel.png, selfdrive/carrot/web/assets/img_chffr_wheel.png (365x365, 배경 투명). 기존 흰색 SUV 그림 → 시작 화면과 같은 검은 K9. 코드 변경 없음.
+
+## 2026-12-17 저속 회전 최저 계산 속도 (K9LowSpeedTurnMin, k9-1.0.0 전용) + 설정값 업데이트로 한 번 넣기
+- modeld.py get_action_from_model: Scarab 경로의 `max(2.5, v)` 를 설정값(기본 10 = 1.0m/s)까지 낮춤. 시속 9km 미만에서만 달라지고 곡률은 ±0.2로 묶음. 25면 원래 동작.
+- 근거: 2026-12-17 주행 000001f6 우회전(시속 7~8km)에서 모델 목표 곡률이 손으로 돈 곡률의 60~80%였고 제한을 빼면 거의 일치(claude/analysis_20261217_f6_scarab.md). 표본 3건, 실차 미검증.
+- k9_presets.py: 묶음 1(v10 설정 + 새 기능 2 + K9LowSpeedTurnMin 10)을 부팅 때 한 번 적용.
+- 테스트: test_action_curvature.py(K9 항목 추가), test_k9_presets.py.

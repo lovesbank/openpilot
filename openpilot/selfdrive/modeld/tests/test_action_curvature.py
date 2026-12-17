@@ -73,3 +73,25 @@ def test_curvature_is_continuous_at_floor(action_functions):
   before = run_action(action_functions, 2.5 - 1e-8, .1).desiredCurvature
   after = run_action(action_functions, 2.5 + 1e-8, .1).desiredCurvature
   assert abs(after - before) < 1e-9
+
+
+# K9: K9LowSpeedTurnMin (저속 회전 최저 계산 속도)
+@pytest.mark.parametrize('speed', [.301, 1., 1.39, 2., 2.499])
+@pytest.mark.parametrize('lateral_accel', [-.3, .1, .3])
+def test_k9_low_speed_floor_uses_real_speed(action_functions, speed, lateral_accel):
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH))
+  output = {'plan': plan, 'action': np.array([[lateral_accel, -.2]])}
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  result = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05, action_min_speed=1.0)
+  assert result.desiredCurvature == pytest.approx(float(np.clip(lateral_accel / max(1.0, speed)**2, -.2, .2)))
+  assert abs(result.desiredCurvature) <= .2
+
+
+@pytest.mark.parametrize('speed', [2.5, 3., 10., 30.])
+def test_k9_low_speed_floor_unchanged_above_9kph(action_functions, speed):
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH))
+  output = {'plan': plan, 'action': np.array([[.3, -.2]])}
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  a = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05, action_min_speed=1.0)
+  b = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05)
+  assert a.desiredCurvature == b.desiredCurvature == pytest.approx(.3 / speed**2)

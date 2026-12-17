@@ -347,6 +347,7 @@
               "params": [
                 "AutoCurveSpeedFactor",
                 "K9CurveLearnMode",
+                "K9LowSpeedTurnMin",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
@@ -5432,6 +5433,22 @@
       "min": 0,
       "max": 2,
       "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9LowSpeedTurnMin",
+      "title": "K9 저속 회전 최저 계산 속도(10)",
+      "descr": "새 모델(Scarab) 전용. 교차로처럼 아주 느린 회전에서 핸들을 얼마나 꺾을지 계산할 때 쓰는 최저 속도입니다(단위 0.1m/s).\n25: 원래 동작(시속 9km 아래에서는 9km로 계산해 덜 꺾음)\n10: 시속 3.6km까지 실제 속도로 계산(시속 5km 회전도 제대로 꺾으려 함)\n값이 작을수록 느린 속도에서 더 많이 꺾으려 합니다. 시속 9km 이상에서는 차이가 없습니다. 아주 느릴 때 핸들이 떨리면 값을 올리세요.",
+      "egroup": "LAT",
+      "etitle": "K9 low-speed turn minimum speed(10)",
+      "edescr": "Scarab only. Minimum speed (0.1 m/s) used to convert the model action to curvature. 25: original (9 km/h floor). 10: use real speed down to 3.6 km/h so slow intersection turns are not under-steered. No effect above 9 km/h.",
+      "cgroup": "转向",
+      "ctitle": "K9 低速转弯最低计算速度(10)",
+      "cdescr": "25: 原始, 10: 低速转弯按实际速度计算",
+      "min": 10,
+      "max": 25,
+      "default": 10,
       "unit": 1
     },
     {
