@@ -30,6 +30,10 @@
 - carrot_serv.py: 고속도로에서는 지도 경로 감속(route)도 최저 속도 아래로 내리지 않음
 - 로그 재생(tools/sim_ramp.py, 000001ea·ef 램프 5곳, 최저 68): 목표 50~58 → 58~68km/h, 실제 곡률 기준 횡가속 2.3~3.0. 실차 검증 전. 고속도로 판단이 실제 그 램프에서 켜졌는지는 로그로 확인 못 함
 
+## 1-5. 고속도로 분기 앞 감속 속도 설정 등록
+- 로그 3건(000001ea·ee·ef) 확인: 이 K9에서는 순정 내비 신호가 전혀 안 들어옴(vehicleNaviAvailable 0%). 경로·ATC는 전부 당근 내비·티맵(외부 경로) → "순정 내비 ATC" 설정은 적용되지 않고 "공통 ATC" 설정이 적용됨
+- 공통 쪽 고속도로 분기 속도(AutoTurnControlHighwaySpeed)는 소스가 읽지만 설정 등록이 없어 항상 0이었음 → params_keys.h와 설정 화면에 등록(기본 0, 권장 80). 코드 로직은 원본 그대로
+
 ## 2. 외부 전송: 자동은 끔, 수동만 허용
 - 당근웹 "로그 보내기"를 직접 누를 때만 진단 로그 전송(carrot_man.py tmux_send, manual=True)
 - openpilot/selfdrive/carrot/k9_privacy.py (새 파일): BLOCK_EXTERNAL_REPORTS = True

@@ -19,7 +19,8 @@
             "AutoTurnControlTurnEnd",
             "AutoTurnMapChange",
             "K9AtcForkStartDist",
-            "K9HighwayRampMin"
+            "K9HighwayRampMin",
+            "AutoTurnControlHighwaySpeed"
           ]
         },
         {
@@ -5311,6 +5312,22 @@
       "max": 100,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "AutoTurnControlHighwaySpeed",
+      "title": "K9 고속도로 분기 앞 감속 속도(km/h)",
+      "descr": "0: 끔(기존 방식)\n당근 내비·티맵 경로에서, 고속도로로 확인된 분기·출구 앞에서 이 속도까지 미리 줄입니다. 권장 80. (g4-2026 소스에 있던 기능인데 설정 항목이 없어 추가함)",
+      "egroup": "LAT",
+      "etitle": "K9 highway fork approach speed (km/h)",
+      "edescr": "0: off. On Carrot/T-map routes, slow to this speed before a confirmed motorway fork/exit. Suggested 80.",
+      "cgroup": "转向",
+      "ctitle": "K9 高速分岔前速度",
+      "cdescr": "0: 关. 高速分岔/出口前减速到该速度.",
+      "min": 0,
+      "max": 120,
+      "default": 0,
+      "unit": 5
     }
   ]
 }
