@@ -150,3 +150,6 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 당근웹 도구 브랜치 변경에 새 브랜치가 보이게
 - server/features/tools/dispatcher.py: 브랜치 목록·브랜치 변경 전에 `git remote set-branches origin "*"` 실행(4곳). 콤마 설치기가 `--depth=1`(한 브랜치만)로 복제해서 같은 저장소의 다른 브랜치(k9-1.0.0)가 목록에 안 나오던 것을 해결.
+
+## 2026-12-17 시작 화면: K9 사진 + 아래 글자 "JJ - K9" 로 복원 (진욱님 요청)
+- openpilot/selfdrive/assets/img_spinner_comma.png 를 c3c817a 때 그림(800x800, 약 210KB)으로 되돌림. 코드 변경 없음.
