@@ -160,3 +160,6 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 시작 화면: K9 사진 + 아래 글자 "JJ - K9" 로 복원 (진욱님 요청)
 - openpilot/selfdrive/assets/img_spinner_comma.png 를 c3c817a 때 그림(800x800, 약 210KB)으로 되돌림. 코드 변경 없음.
+
+## 2026-12-17 웹 도구 표시 문구 (k9-1.0.0 전용)
+- web/js/translations/ko.js: "내부 모델: CD210 고정" → "내부 모델: Scarab (openpilot 1.0)". 고정 문구라서 새 모델에서도 CD210으로 보이던 것을 바로잡음. 동작 변경 없음.
