@@ -19,6 +19,8 @@
             "AutoTurnControlTurnEnd",
             "AutoTurnMapChange",
             "K9AtcForkStartDist",
+            "K9AtcForkAuto",
+            "K9AtcGapMode",
             "K9HighwayRampMin",
             "AutoTurnControlHighwaySpeed"
           ]
@@ -339,6 +341,7 @@
               "zh": "弯道与转弯",
               "params": [
                 "AutoCurveSpeedFactor",
+                "K9CurveLearnMode",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
@@ -5297,6 +5300,54 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
+    },
+    {
+      "group": "조향일반",
+      "name": "K9AtcForkAuto",
+      "title": "K9 분기 차선변경 시작 거리 자동(0)",
+      "descr": "0:끔\n1:카메라가 본 남은 차로 수로 시작 거리를 자동 계산(차로 하나당 12초). 위 고정 거리와 비교해 더 먼 쪽을 씁니다. 차선·옆 차 확인은 그대로입니다.",
+      "egroup": "LAT",
+      "etitle": "K9 fork start distance auto(0)",
+      "edescr": "1: compute the start distance from the number of lanes left to the road edge (12 s per lane)",
+      "cgroup": "转向",
+      "ctitle": "K9 分岔变道起始距离自动(0)",
+      "cdescr": "1: 按剩余车道数自动计算",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9AtcGapMode",
+      "title": "K9 진출 틈 만들기(1)",
+      "descr": "0:끔\n1:판단만 기록\n2:진출 차선변경이 옆 차 때문에 2초 넘게 대기하면 속도를 8km/h 낮춰 옆 차 뒤로 들어갈 틈을 만듭니다(최저 60, 한 번에 15초까지).",
+      "egroup": "LAT",
+      "etitle": "K9 exit gap making(1)",
+      "edescr": "0: off, 1: log only, 2: slow 8 km/h when an exit lane change waits for a pacing side vehicle",
+      "cgroup": "转向",
+      "ctitle": "K9 出口让隙(1)",
+      "cdescr": "0: 关, 1: 仅记录, 2: 减速让隙",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9CurveLearnMode",
+      "title": "K9 내 운전 배우기(1)",
+      "descr": "0:끔\n1:배우기만(운전자가 직접 속도를 정해 지나간 커브의 옆 방향 가속을 반경별로 기록)\n2:배운 값 적용(같은 반경대 자료 5개 이상일 때만, 상한 있음). 자료가 없는 반경대는 커브 감속 설정 그대로.",
+      "egroup": "LAT",
+      "etitle": "K9 learn my curve speed(1)",
+      "edescr": "0: off, 1: learn only, 2: apply learned lateral acceleration per radius bin (needs 5 samples, capped)",
+      "cgroup": "转向",
+      "ctitle": "K9 学习我的弯道速度(1)",
+      "cdescr": "0: 关, 1: 仅学习, 2: 应用",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "unit": 1
     },
     {
       "group": "조향일반",

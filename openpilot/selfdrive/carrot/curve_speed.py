@@ -36,7 +36,7 @@ class CurveSpeed:
 
 
 def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ratio=1.0, a_ego=0.0,
-                highway_floor_kph=0.0, floor_lat_accel=2.5):
+                highway_floor_kph=0.0, floor_lat_accel=2.5, budget_fn=None):
   """Find the tightest distance-adjusted speed constraint on a valid model path.
 
   A three-node median rejects isolated yaw spikes before taking any minimum.
@@ -89,7 +89,13 @@ def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ra
     curve = float(np.median(curvature[neighbourhood]))
     if abs(curve) < 1e-6:
       continue
-    curve_ms = max(floor_ms, math.sqrt(lateral_budget / abs(curve)))
+    # K9: 내 운전 배우기(모드 2). 배운 값이 있는 반경대만 그 값을 쓰고, 없으면 기존 설정 그대로.
+    node_budget = lateral_budget
+    if budget_fn is not None:
+      learned = budget_fn(curve)
+      if learned is not None and math.isfinite(learned) and learned > 0.0:
+        node_budget = learned
+    curve_ms = max(floor_ms, math.sqrt(node_budget / abs(curve)))
     if k9_floor_ms > 0.0 and floor_lat_accel > 0.0:
       curve_ms = max(curve_ms, min(k9_floor_ms, math.sqrt(floor_lat_accel / abs(curve))))
     braking_distance = max(0.0, distance[i] - response_distance)
