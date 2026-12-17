@@ -12,10 +12,10 @@ class FakeParams:
 
 
 def test_applies_once_and_keeps_later_manual_changes():
-  p = FakeParams({"K9PresetVersion": 0, "CustomSteerMax": 409, "K9EdgeAvoidMode": 1, "CustomSR": 140})
+  p = FakeParams({"K9PresetVersion": 0, "CustomSteerMax": 409, "K9EdgeAvoidMode": 1, "K9NooMode": 2})
   changed = kp.apply_k9_presets(p)
   assert ("CustomSteerMax", 409, 450) in changed and ("K9EdgeAvoidMode", 1, 2) in changed
-  assert all(c[0] != "CustomSR" for c in changed)          # 이미 같은 값은 건드리지 않음
+  assert all(c[0] != "K9NooMode" for c in changed)         # 이미 같은 값은 건드리지 않음
   assert p.s["K9PresetVersion"] == kp.PRESETS[-1][0]
   p.s["CustomSteerMax"] = 409                               # 진욱님이 메뉴에서 되돌림
   p.s["AutoTurnControlSpeedTurn"] = 0
