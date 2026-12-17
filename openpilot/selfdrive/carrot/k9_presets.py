@@ -4,6 +4,7 @@
 - 한 번 적용한 묶음은 다시 적용하지 않으므로, 그 뒤에 메뉴에서 직접 바꾼 값은 덮어쓰지 않는다.
 - 새 값을 업데이트로 보내려면 번호를 하나 올린 묶음을 아래에 추가한다(바꿀 항목만).
 - 이 브랜치에 없는 항목은 건너뛴다.
+- 진욱님이 차에서 직접 바꾼 값은 주행 로그(initData)에서 읽어 다음 묶음에 그대로 적어 둔다(덮어써서 되돌리지 않는다).
 """
 PRESETS = [
   # 1: 2026-12-17 설정 파일 v10(백업 대비 변경 8개) + 새 기능 "모두 2" + 저속 회전 최저 계산 속도
@@ -21,6 +22,12 @@ PRESETS = [
     "K9StopObstacleMode": 2,
     "K9CenterPassMode": 2,
     "K9LowSpeedTurnMin": 10,
+    # 진욱님이 차에서 직접 바꾼 값(2026-12-17 21시 주행 로그에서 확인) — 재설치해도 유지되도록 기록
+    "AutoBlinkerControl": 1,
+    "ModelPathIndicator": True,
+    "K9AtcForkStartDist": 700,
+    "K9HighwayRampMin": 68,
+    "AutoTurnControlHighwaySpeed": 80,
   }),
 ]
 
@@ -39,6 +46,12 @@ def apply_k9_presets(params) -> list:
     for key, value in values.items():
       try:
         if not params.check_key(key):
+          continue
+        if isinstance(value, bool):
+          old = params.get_bool(key)
+          if old != value:
+            params.put_bool(key, value)
+            changed.append((key, old, value))
           continue
         old = params.get_int(key)
         if old != value:

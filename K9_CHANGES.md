@@ -161,3 +161,5 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - selfdrive/carrot/k9_presets.py + system/manager/manager.py(부팅 때 호출) + params_keys.h(K9PresetVersion).
 - 묶음 1: CustomSteerMax 450, CustomSR 140, AutoCurveSpeedFactor 120, TFollowGap4 130, SpeedTFFactor 13, MyDrivingModeAuto 0, MyDrivingMode 3, VehicleNaviAtcHighwaySpeed 80, K9NooMode 2, K9EdgeAvoidMode 2, K9StopObstacleMode 2, K9CenterPassMode 2 (모두 진욱님이 정한 값). 한 번만 적용, 이후 메뉴에서 바꾼 값은 덮어쓰지 않음.
 - 실차 미검증(부팅 때 적용되는지 기기에서 확인 필요).
+
+- 2026-12-17 22시: 묶음 1에 진욱님이 차에서 직접 바꾼 값도 기록(AutoBlinkerControl 1, ModelPathIndicator 켬, K9AtcForkStartDist 700, K9HighwayRampMin 68, AutoTurnControlHighwaySpeed 80). 주행 로그 initData에서 확인한 값.
