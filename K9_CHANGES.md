@@ -172,3 +172,5 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 근거: 2026-12-17 주행 000001f6 우회전(시속 7~8km)에서 모델 목표 곡률이 손으로 돈 곡률의 60~80%였고 제한을 빼면 거의 일치(claude/analysis_20261217_f6_scarab.md). 표본 3건, 실차 미검증.
 - k9_presets.py: 묶음 1(v10 설정 + 새 기능 2 + K9LowSpeedTurnMin 10)을 부팅 때 한 번 적용.
 - 테스트: test_action_curvature.py(K9 항목 추가), test_k9_presets.py.
+
+- 2026-12-17 22시: 묶음 1에 진욱님이 차에서 직접 바꾼 값도 기록(AutoBlinkerControl 1, ModelPathIndicator 켬, K9AtcForkStartDist 700, K9HighwayRampMin 68, AutoTurnControlHighwaySpeed 80). 주행 로그 initData에서 확인한 값.

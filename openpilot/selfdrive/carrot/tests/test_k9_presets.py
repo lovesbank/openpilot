@@ -7,6 +7,8 @@ class FakeParams:
   def check_key(self, k): return self.known is None or k in self.known
   def get_int(self, k): return int(self.s.get(k, 0))
   def put_int(self, k, v): self.s[k] = int(v)
+  def get_bool(self, k): return bool(self.s.get(k, False))
+  def put_bool(self, k, v): self.s[k] = bool(v)
 
 
 def test_applies_once_and_keeps_later_manual_changes():
@@ -32,3 +34,12 @@ def test_preset_keys_exist_in_params_keys():
   assert '{"K9PresetVersion",' in txt
   missing = [k for _, v in kp.PRESETS for k in v if f'{{"{k}",' not in txt]
   assert missing in ([], ["K9LowSpeedTurnMin"])             # k9(기존 모델) 브랜치에는 저속 회전 항목이 없음
+
+
+def test_bool_values_use_bool_api_and_manual_values_are_recorded():
+  p = FakeParams({"K9PresetVersion": 0, "ModelPathIndicator": False, "AutoBlinkerControl": 1})
+  changed = kp.apply_k9_presets(p)
+  assert ("ModelPathIndicator", False, True) in changed and p.s["ModelPathIndicator"] is True
+  assert all(c[0] != "AutoBlinkerControl" for c in changed)
+  v = dict(kp.PRESETS[0][1])
+  assert (v["K9AtcForkStartDist"], v["K9HighwayRampMin"], v["AutoTurnControlHighwaySpeed"]) == (700, 68, 80)
