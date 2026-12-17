@@ -163,3 +163,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 실차 미검증(부팅 때 적용되는지 기기에서 확인 필요).
 
 - 2026-12-17 22시: 묶음 1에 진욱님이 차에서 직접 바꾼 값도 기록(AutoBlinkerControl 1, ModelPathIndicator 켬, K9AtcForkStartDist 700, K9HighwayRampMin 68, AutoTurnControlHighwaySpeed 80). 주행 로그 initData에서 확인한 값.
+
+## 2026-12-17 23:10 좌·우회전 전 차로 옮기기 시작 거리 설정 (K9AtcTurnStartDist, 기본 0 = 원래 동작)
+- carrot_serv.py update_auto_turn: 일반도로 좌·우회전(xTurnInfo 1·2)의 차선변경 시작 거리를 설정값까지 늘릴 수 있게 함. 0이면 원래(제한속도 50/70/100 → 200/260/350m). 안전 조건 변경 없음.
+- 근거: 주행 000001f8 우회전(제한 70, 시속 55): 안내는 1982m 전부터 있었으나 차로 옮기기는 254m에서 시작. 감속은 AutoTurnControlSpeedTurn 0이라 전혀 없었고 16m 전에 진욱님이 브레이크.
+- 기본값은 그대로라 이 커밋만으로 동작이 바뀌지 않음. 값은 진욱님 선택 후 묶음으로 올림.
