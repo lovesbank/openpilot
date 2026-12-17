@@ -207,7 +207,11 @@ class VCruiseCarrot:
     self.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")
     self.soft_hold_only = self.params.get_bool("SoftHoldOnly")
     self._cruise_ready = False
-    self._cruise_cancel_state = False
+    # K9: 시동 직후 오토크루즈를 꺼진 상태(핸들 CANCEL을 누른 것과 같은 상태)로 시작. RES·SET·+/- 로 켠다.
+    try:
+      self._cruise_cancel_state = self.params.get_int("K9AutoCruiseStartOff") == 1 and self.params.get_int("AutoCruiseControl") != 0
+    except Exception:
+      self._cruise_cancel_state = False
     self._pause_auto_speed_up = False
     self._activate_cruise = 0
     self._cruise_available = False

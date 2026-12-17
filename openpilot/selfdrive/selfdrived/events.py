@@ -1188,6 +1188,19 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
+  # K9: 오토크루즈 켜짐/꺼짐 안내(핸들 CANCEL = 꺼짐, RES·SET·+/- = 켜짐)
+  EventName.k9AutoCruiseOn: {
+    ET.WARNING: Alert(
+      "오토크루즈 켜짐", "끄려면 핸들 CANCEL 버튼",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 2.),
+  },
+  EventName.k9AutoCruiseOff: {
+    ET.WARNING: Alert(
+      "오토크루즈 꺼짐", "켜려면 핸들 RES 또는 +/- 버튼",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 2.),
+  },
   EventName.radarStationaryLead: {
     ET.WARNING: Alert(
       "전방 물체 주의", "전방을 확인하고 감속을 준비하세요",

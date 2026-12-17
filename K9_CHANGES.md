@@ -53,3 +53,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 길가 정차 차량 비켜가기: 연구 자료·CAN 실측 반영
 - desire_lib/edge_avoid.py: 옆 간격을 속도에 따라 0.6~1.0m, 최소 간격 0.35~0.6m, 대상 범위 0.6m, 횡가속 상한 0.9, 저속 확인 0.8초, 레이더 값 0.2초 정지 시 시작 안 함, 최대로 비켜도 간격 부족하면 알림. 기본값은 계속 모드 1(기록만). 근거: K9_EDGE_RESEARCH_20261217.md
+
+## 2026-12-17 오토크루즈 꺼진 채 시작 + 켜짐/꺼짐 안내
+- 기존 기능 확인: 핸들 CANCEL = 오토크루즈 자동 켜짐 멈춤(유지), RES·SET·+/- = 다시 켜짐.
+- 새 설정 K9AutoCruiseStartOff(기본 1, 오토크루즈 메뉴): 시동 직후 CANCEL을 누른 것과 같은 상태로 시작. 0이면 원래 동작. AutoCruiseControl이 0이면 영향 없음.
+- 화면 안내 추가: "오토크루즈 켜짐" / "오토크루즈 꺼짐"(EventName k9AutoCruiseOn @138, k9AutoCruiseOff @139).
+- 주의: 꺼진 상태(CANCEL 상태)에서는 원본 로직상 경로 자동 차선변경(오른쪽 점선 재시도)과 소프트홀드도 멈춤. 고속도로에서는 RES 또는 +/- 로 켠 뒤 사용.
+- 고친 파일: common/params_keys.h, selfdrive/car/cruise.py, cereal/log.capnp, selfdrived/events.py, selfdrived/selfdrived.py, selfdrive/carrot_settings.json

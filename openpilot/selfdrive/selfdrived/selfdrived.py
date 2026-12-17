@@ -387,6 +387,20 @@ class SelfdriveD:
     except Exception:
       pass
 
+    # K9: 오토크루즈 켜짐/꺼짐이 바뀌면 화면에 안내(오토크루즈 설정이 0이면 안내하지 않음)
+    try:
+      k9_cancel = bool(self.sm['carState'].cruiseCancelState)
+      k9_prev = getattr(self, '_k9_cancel_prev', None)
+      if k9_prev is not None and k9_cancel != k9_prev:
+        self._k9_ac_frames = 20 if self.params.get_int("AutoCruiseControl") != 0 else 0
+        self._k9_ac_event = EventName.k9AutoCruiseOff if k9_cancel else EventName.k9AutoCruiseOn
+      self._k9_cancel_prev = k9_cancel
+      if getattr(self, '_k9_ac_frames', 0) > 0:
+        self._k9_ac_frames -= 1
+        self.events.add(self._k9_ac_event)
+    except Exception:
+      pass
+
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection
