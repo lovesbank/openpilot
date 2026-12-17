@@ -365,6 +365,8 @@ class CarrotServ:
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     # K9: 고속도로·자동차전용도로 분기에서 ATC 차선변경을 시작하는 거리(m). 0이면 원래 값(제한속도별 160~350m).
     self.k9AtcForkStartDist = min(1500, max(0, self._get_int_param("K9AtcForkStartDist", 0)))
+    # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
+    self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
     self.is_metric = self.params.get_bool("IsMetric")
@@ -2057,6 +2059,7 @@ class CarrotServ:
     # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
     atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
                                                  getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
+    self.k9_on_highway = bool(atc_controlled_access)  # K9: carrot_man의 커브 속도 계산이 다음 프레임에 사용
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
       v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
       controlled_access=atc_controlled_access)
@@ -2112,6 +2115,8 @@ class CarrotServ:
       speed_n_sources.append((max(abs(vturn_speed), self.autoCurveSpeedLowerLimit), "vturn"))
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
+    if getattr(self, 'k9_on_highway', False) and getattr(self, 'k9HighwayRampMin', 0) > 0:
+      route_speed = max(route_speed, self.k9HighwayRampMin)  # K9: 고속도로에서는 지도 경로 감속도 최저 속도 아래로 안 내림(급한 커브는 비전 커브 속도가 담당)
     if self.turnSpeedControlMode == 2:
       if -500 < self.xDistToTurn < 500:
         speed_n_sources.append((route_speed, "route"))

@@ -18,7 +18,8 @@
             "AutoTurnControlSpeedTurn",
             "AutoTurnControlTurnEnd",
             "AutoTurnMapChange",
-            "K9AtcForkStartDist"
+            "K9AtcForkStartDist",
+            "K9HighwayRampMin"
           ]
         },
         {
@@ -5294,6 +5295,22 @@
       "max": 1500,
       "default": 0,
       "unit": 50
+    },
+    {
+      "group": "조향일반",
+      "name": "K9HighwayRampMin",
+      "title": "K9 고속도로 램프 최저 속도(km/h)",
+      "descr": "0: 끔(국도와 같은 커브 최저 속도)\n고속도로·자동차전용도로와 그 램프에서 커브 감속의 최저 속도입니다. 권장 68(80에서 15%). 급한 커브는 횡가속 3.0m/s²를 넘지 않게 이 값보다 더 줄입니다(반경 93m 약 60km/h). 국도는 기존 커브 최저 속도(AutoCurveSpeedLowerLimit)를 그대로 씁니다.",
+      "egroup": "LAT",
+      "etitle": "K9 highway ramp minimum speed (km/h)",
+      "edescr": "0: off. Minimum curve speed on motorways and ramps; tight curves still slow down to keep lateral acceleration under 3.0 m/s². Suggested 68.",
+      "cgroup": "转向",
+      "ctitle": "K9 高速匝道最低速度",
+      "cdescr": "0: 关. 高速公路及匝道弯道最低速度, 急弯仍按横向加速度3.0限制.",
+      "min": 0,
+      "max": 100,
+      "default": 0,
+      "unit": 1
     }
   ]
 }

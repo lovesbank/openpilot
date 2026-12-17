@@ -24,6 +24,12 @@
 - selfdrive/carrot/carrot_serv.py update_auto_turn: 설정 K9AtcForkStartDist(m, 기본 0 = 원래 값). 고속도로·자동차전용도로로 확인된 좌·우 분기에서만 ATC 차선변경 시작 거리를 max(원래 값, 설정)으로 늘림. 차선변경 승인 조건(점선·옆 차·사각지대 등)은 그대로
 - 근거: 2026-12-17 주행 000001ef 우측 분기에서 350m 앞에서야 준비 시작 → 운전자가 먼저 핸들 조작 → ATC 취소. 실차 검증 전
 
+## 1-4. 고속도로 램프 최저 속도 (고속도로·국도 구별)
+- 설정 K9HighwayRampMin(km/h, 기본 0 = 끔, 권장 68). 고속도로·자동차전용도로와 램프(내비가 확인한 경우, carrot_serv.py atc_controlled_access)에서만 적용. 국도는 기존 AutoCurveSpeedLowerLimit 그대로
+- selfdrive/carrot/curve_speed.py: 커브 목표 = max(기존 목표, min(최저 속도, sqrt(2.5/곡률))). 모델 곡률이 실제보다 약 15% 작게 나와 상한을 2.5로 두어 실제 횡가속 약 3.0 이내
+- carrot_serv.py: 고속도로에서는 지도 경로 감속(route)도 최저 속도 아래로 내리지 않음
+- 로그 재생(tools/sim_ramp.py, 000001ea·ef 램프 5곳, 최저 68): 목표 50~58 → 58~68km/h, 실제 곡률 기준 횡가속 2.3~3.0. 실차 검증 전. 고속도로 판단이 실제 그 램프에서 켜졌는지는 로그로 확인 못 함
+
 ## 2. 외부 전송: 자동은 끔, 수동만 허용
 - 당근웹 "로그 보내기"를 직접 누를 때만 진단 로그 전송(carrot_man.py tmux_send, manual=True)
 - openpilot/selfdrive/carrot/k9_privacy.py (새 파일): BLOCK_EXTERNAL_REPORTS = True
