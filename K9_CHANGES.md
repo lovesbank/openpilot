@@ -156,3 +156,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 주행 화면 우측 상단 차량 그림을 K9로 교체 (진욱님 요청)
 - openpilot/selfdrive/assets/img_chffr_wheel.png, selfdrive/carrot/web/assets/img_chffr_wheel.png (365x365, 배경 투명). 기존 흰색 SUV 그림 → 시작 화면과 같은 검은 K9. 코드 변경 없음.
+
+## 2026-12-17 설정값을 업데이트로 한 번 넣기 (K9PresetVersion)
+- selfdrive/carrot/k9_presets.py + system/manager/manager.py(부팅 때 호출) + params_keys.h(K9PresetVersion).
+- 묶음 1: CustomSteerMax 450, CustomSR 140, AutoCurveSpeedFactor 120, TFollowGap4 130, SpeedTFFactor 13, MyDrivingModeAuto 0, MyDrivingMode 3, VehicleNaviAtcHighwaySpeed 80, K9NooMode 2, K9EdgeAvoidMode 2, K9StopObstacleMode 2, K9CenterPassMode 2 (모두 진욱님이 정한 값). 한 번만 적용, 이후 메뉴에서 바꾼 값은 덮어쓰지 않음.
+- 실차 미검증(부팅 때 적용되는지 기기에서 확인 필요).

@@ -1,0 +1,34 @@
+from openpilot.selfdrive.carrot import k9_presets as kp
+
+
+class FakeParams:
+  def __init__(self, store, known=None):
+    self.s = dict(store); self.known = known
+  def check_key(self, k): return self.known is None or k in self.known
+  def get_int(self, k): return int(self.s.get(k, 0))
+  def put_int(self, k, v): self.s[k] = int(v)
+
+
+def test_applies_once_and_keeps_later_manual_changes():
+  p = FakeParams({"K9PresetVersion": 0, "CustomSteerMax": 409, "K9EdgeAvoidMode": 1, "CustomSR": 140})
+  changed = kp.apply_k9_presets(p)
+  assert ("CustomSteerMax", 409, 450) in changed and ("K9EdgeAvoidMode", 1, 2) in changed
+  assert all(c[0] != "CustomSR" for c in changed)          # 이미 같은 값은 건드리지 않음
+  assert p.s["K9PresetVersion"] == kp.PRESETS[-1][0]
+  p.s["CustomSteerMax"] = 409                               # 진욱님이 메뉴에서 되돌림
+  assert kp.apply_k9_presets(p) == [] and p.s["CustomSteerMax"] == 409
+
+
+def test_skips_keys_missing_on_this_branch():
+  p = FakeParams({"K9PresetVersion": 0}, known={"K9PresetVersion", "CustomSteerMax"})
+  changed = kp.apply_k9_presets(p)
+  assert [c[0] for c in changed] == ["CustomSteerMax"] and "K9LowSpeedTurnMin" not in p.s
+
+
+def test_preset_keys_exist_in_params_keys():
+  import os, re
+  root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+  txt = open(os.path.join(root, 'openpilot/common/params_keys.h')).read()
+  assert '{"K9PresetVersion",' in txt
+  missing = [k for _, v in kp.PRESETS for k in v if f'{{"{k}",' not in txt]
+  assert missing in ([], ["K9LowSpeedTurnMin"])             # k9(기존 모델) 브랜치에는 저속 회전 항목이 없음

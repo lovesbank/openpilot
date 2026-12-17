@@ -1,0 +1,55 @@
+"""K9 전용: 진욱님이 정한 설정값을 업데이트 때 한 번만 넣어 준다.
+
+- PRESETS 의 번호가 기기에 저장된 K9PresetVersion 보다 크면 그 묶음을 적용하고 번호를 올린다.
+- 한 번 적용한 묶음은 다시 적용하지 않으므로, 그 뒤에 메뉴에서 직접 바꾼 값은 덮어쓰지 않는다.
+- 새 값을 업데이트로 보내려면 번호를 하나 올린 묶음을 아래에 추가한다(바꿀 항목만).
+- 이 브랜치에 없는 항목은 건너뛴다.
+"""
+PRESETS = [
+  # 1: 2026-12-17 설정 파일 v10(백업 대비 변경 8개) + 새 기능 "모두 2" + 저속 회전 최저 계산 속도
+  (1, {
+    "CustomSteerMax": 450,
+    "CustomSR": 140,
+    "AutoCurveSpeedFactor": 120,
+    "TFollowGap4": 130,
+    "SpeedTFFactor": 13,
+    "MyDrivingModeAuto": 0,
+    "MyDrivingMode": 3,
+    "VehicleNaviAtcHighwaySpeed": 80,
+    "K9NooMode": 2,
+    "K9EdgeAvoidMode": 2,
+    "K9StopObstacleMode": 2,
+    "K9CenterPassMode": 2,
+    "K9LowSpeedTurnMin": 10,
+  }),
+]
+
+
+def apply_k9_presets(params) -> list:
+  """적용한 (항목, 이전 값, 새 값) 목록을 돌려준다. 실패해도 부팅을 막지 않는다."""
+  changed = []
+  try:
+    current = params.get_int("K9PresetVersion")
+  except Exception:
+    return changed
+  latest = current
+  for version, values in PRESETS:
+    if version <= current:
+      continue
+    for key, value in values.items():
+      try:
+        if not params.check_key(key):
+          continue
+        old = params.get_int(key)
+        if old != value:
+          params.put_int(key, int(value))
+          changed.append((key, old, value))
+      except Exception:
+        continue
+    latest = max(latest, version)
+  if latest != current:
+    try:
+      params.put_int("K9PresetVersion", latest)
+    except Exception:
+      pass
+  return changed
