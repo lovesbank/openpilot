@@ -384,7 +384,7 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
-                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute"])
+                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "liveTracks"])  # K9: liveTracks(마주 오는 차 확인)
 
   publish_state = PublishState()
   params = Params()
@@ -600,6 +600,10 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      try:  # K9: 중앙선 넘어 비켜가기용 레이더 전체 물체(최근 0.35초 안에 받은 것만)
+        DH.k9_live_tracks = sm['liveTracks'] if (sm.alive['liveTracks'] and 0 <= indicator_now - sm.recv_time['liveTracks'] < .35) else None
+      except Exception:
+        DH.k9_live_tracks = None
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,

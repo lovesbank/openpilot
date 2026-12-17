@@ -16,6 +16,13 @@
 
 외부 의존성 없음: 차량 코드와 로그 재생에서 똑같이 쓴다. 수치는 출발값이며 실제 장면 로그로 조정 필요.
 좌표: 모델 기준(x 앞 +, y 오른쪽 +). 레이더 yRel(왼쪽 +)은 호출하는 쪽에서 부호를 바꿔 넣는다.
+
+중앙선 넘어 비켜가기(center_mode, 2026-12-17 진욱님 요청):
+  도로교통법 제13조 제4항: 장애 등으로 도로 우측 부분을 통행할 수 없으면 중앙선 좌측을 통행할 수 있다(단 좌측을 확인할 수
+  있고 반대 방향 교통을 방해하지 않을 것). 그래서 오른쪽 정지 차량 때문에 차로 안에서 비켜갈 수 없을 때만,
+  일반도로·시속 30 이하에서, 레이더(liveTracks)가 왼쪽에 마주 오는 차를 못 본 상태가 1초 이어지면 왼쪽 선을 최대
+  center_cross_max만큼 넘어 비켜간다. 물체 옆에 도달하기 전에 마주 오는 차가 보이면 비켜가기를 거두고 '막힘'으로 돌린다
+  (정지는 k9_stop_obstacle이 맡음). K9 레이더는 마주 오는 차를 150~180m에서 잡았다(로그 000001ee·f0 측정).
 """
 from dataclasses import dataclass
 import bisect
@@ -56,6 +63,18 @@ class EdgeConfig:
   ki: float = 1.2                # 기본 차선 유지가 중앙으로 되돌리는 힘을 이겨 목표 위치에 도달하게 함(시뮬레이션으로 조정)
   max_lat_acc: float = 0.9       # 보정으로 생기는 횡가속 상한(편안함 한도 약 0.98 아래)
   min_lane_prob: float = 0.5
+  # 중앙선 넘어 비켜가기
+  center_mode: bool = False
+  center_v_min: float = 0.0       # 물체 뒤에 멈춘 상태에서도 시작(천천히 출발하며 비켜감)
+  center_rate: float = 1.0         # 중앙선 쪽으로 옮기는 속도 m/s(정지 차량 6m 뒤에서 출발해도 닿기 전에 비키게)
+  center_v_max: float = 30 * KPH
+  center_cross_max: float = 1.2  # 왼쪽 선을 넘는 최대 폭(내 차 왼쪽 끝 기준이 아니라 차 중심이 선 안쪽 ego_half에서 더 가는 폭)
+  center_clear_s: float = 1.0    # 마주 오는 차 없음이 이만큼 이어져야 시작
+  onc_v: float = 70 * KPH        # 마주 오는 차 속도 가정(일반도로)
+  onc_range: float = 160.0       # 레이더로 확인할 수 있다고 보는 거리(K9 로그: 마주 오는 차 150~180m에서 잡힘)
+  center_pass_v: float = 12 * KPH  # 중앙선 넘어 지나가는 속도(carrot_serv가 이 속도로 제한)
+  onc_y_min: float = 0.5         # 왼쪽(모델 좌표 음수) 이 거리부터
+  onc_y_max: float = 9.0
 
 
 @dataclass
@@ -70,6 +89,8 @@ class EdgeInput:
   left_line: tuple     # (xs, ys)  내 차선 왼쪽 선
   right_line: tuple    # (xs, ys)  내 차선 오른쪽 선
   lane_probs: tuple    # (왼쪽 선 확률, 오른쪽 선 확률)
+  center_road_ok: bool = False   # 호출 쪽 판단: 일반도로(고속도로 아님), 왼쪽에 같은 방향 차로 없음
+  oncoming: tuple = ()           # [(dRel, y_model, v_ground)] 레이더 전체 물체(마주 오는 차 확인용)
 
 
 def line_at(line, x):
@@ -94,6 +115,8 @@ class _Target:
   blocked: bool = False
   prompted: bool = False
   late: bool = False    # 처음 확인했을 때 비킬 시간이 부족했음 → 비켜가기 대신 알림
+  center: bool = False  # 중앙선을 넘어야 지나갈 수 있는 물체
+  center_go: bool = False  # 중앙선 넘어 비켜가기를 시작함
 
 
 class EdgeAvoider:
@@ -107,6 +130,8 @@ class EdgeAvoider:
     self.blocked_side = ''
     self._radar_sig = None
     self._radar_same_t = 0.0
+    self.onc_clear_t = 0.0
+    self.onc_near = None
 
   def margins(self, v_ego):
     """속도에 따른 (원하는 옆 간격, 최소 옆 간격)."""
@@ -157,11 +182,19 @@ class EdgeAvoider:
       late = gap_now + reach < min_margin                    # 시간 부족(처음 확인할 때 한 번만 판단)
       # 최대로 비켜도(시뮬레이션상 실제 이동은 목표의 약 80%) 최소 간격이 안 나오면 비켜가지 않고 알린다
       blocked = blocked or gap_now + 0.8 * min(abs(off), c.max_offset) < min_margin
+      center = False
       if side == 'R':
         off = min(0.0, max(-c.max_offset, off))
+        if blocked and c.center_mode and x.center_road_ok and c.center_v_min <= x.v_ego <= c.center_v_max:
+          want_c = inner - clear_margin - c.ego_half
+          if want_c >= yl + c.ego_half - c.center_cross_max and inner - yl + c.center_cross_max >= 2 * c.ego_half + min_margin:
+            center = True                      # 중앙선을 넘으면 지나갈 수 있음
+            off = want_c - (yl + yr) / 2
+            blocked = False
+            late = False                        # 저속이라 시간은 충분(아래에서 마주 오는 차로 판단)
       else:
         off = max(0.0, min(c.max_offset, off))
-      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked, late=late))
+      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked, late=late, center=center))
     return out
 
   def update(self, x: EdgeInput) -> float:
@@ -180,8 +213,21 @@ class EdgeAvoider:
       self._radar_same_t = 0.0
     self._radar_sig = sig
     radar_fresh = self._radar_same_t <= c.radar_stale_s
+    # 마주 오는 차: 왼쪽에서 나를 향해 오는(지면 속도 음수) 레이더 물체 중 가장 가까운 것
+    onc = [d for d, y, vg in x.oncoming if vg < -1.0 and 0 < d < 250 and -c.onc_y_max < y < -c.onc_y_min]
+    self.onc_near = min(onc) if onc else None
+    t0 = self.target
+    if t0 is not None and t0.center:
+      t_pass = (max(t0.x, 0.0) + c.obj_len + 3.0) / max(min(x.v_ego, c.center_v_max), c.center_pass_v)   # 물체 끝을 지날 때까지
+      need = c.onc_v * t_pass + 20.0
+      clear = self.onc_near is None and need <= c.onc_range and radar_fresh
+      self.onc_clear_t = self.onc_clear_t + x.dt if clear else 0.0
+    else:
+      self.onc_clear_t = 0.0
+    centering = t0 is not None and t0.center and (t0.center_go or self.onc_clear_t > 0)
+    v_lo = c.center_v_min if centering or (t0 is not None and t0.center) else c.min_speed
     gate_ok = (c.mode > 0 and x.lat_active and not x.lane_change_active and not x.driver_steering and
-               c.min_speed <= x.v_ego <= c.max_speed and min(x.lane_probs) >= c.min_lane_prob)
+               v_lo <= x.v_ego <= c.max_speed and min(x.lane_probs) >= c.min_lane_prob)
     if not gate_ok:
       if x.driver_steering or x.lane_change_active or not x.lat_active or c.mode == 0:
         self.reset()
@@ -194,7 +240,13 @@ class EdgeAvoider:
         match = [k for k in cands if k.side == t.side and abs(k.x - t.x) < 8.0]
         if match:
           m = min(match, key=lambda k: abs(k.x - t.x))
-          t.x, t.y, t.blocked = m.x, m.y, m.blocked
+          t.x, t.y = m.x, m.y
+          if not t.center_go and not t.center:
+            t.blocked, t.center = m.blocked, m.center
+            if t.center:
+              t.late = False                           # 중앙선 쪽은 천천히 지나가므로 처음 판단한 '시간 부족'은 해당 없음
+          elif t.center and not t.center_go and not m.center and not m.blocked:
+            t.center, t.blocked = False, False         # 차로 안에서 지나갈 수 있게 됨
           if not t.confirmed:
             t.late = m.late
           t.offset = m.offset if abs(m.offset) > abs(t.offset) or not t.confirmed else t.offset
@@ -207,8 +259,17 @@ class EdgeAvoider:
       t = self.target
       if t is not None and not t.confirmed and t.seen_t >= (c.confirm_s_low if x.v_ego <= c.margin_v_lo else c.confirm_s):
         t.confirmed = True
+      if t is not None and t.confirmed and t.center and not t.center_go:
+        # 물체 옆에 닿기 전에는 마주 오는 차가 없음이 이어질 때만 시작. 보이면 '막힘'(정지)으로
+        if self.onc_clear_t >= c.center_clear_s and x.v_ego <= c.center_v_max + 2 * KPH:
+          t.center_go = True
+      if t is not None and t.center_go and t.x > 2.0 and self.onc_near is not None:
+        t.center_go = False                  # 옆에 닿기 전에 마주 오는 차 발견: 거두고 다시 기다린다
+        self.onc_clear_t = 0.0
       if t is not None and t.confirmed:
-        if t.blocked or t.late:
+        if t.center and not t.center_go:
+          self.state = 'centerwait'          # 중앙선 넘을 준비(마주 오는 차 확인 중). 정지 판단은 '막힘'과 같게 본다
+        elif t.blocked or t.late:
           self.state = 'blocked'
           self.blocked_side = t.side
         else:
@@ -217,8 +278,14 @@ class EdgeAvoider:
         self.state = 'watch' if t is not None else 'idle'
 
     # 목표 비켜가기 폭(천천히 변경)
-    goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold') and not self.target.blocked and not self.target.late) else 0.0
-    step = c.offset_rate * x.dt
+    if self.target is not None and self.target.center_go and self.state == 'nudge':
+      # 아직 충분히 옮기지 못했으면 'centermove'(아주 천천히), 옮겼으면 'center'(시속 12로 지나감)
+      y0l_, y0r_ = line_at(x.left_line, 3.0), line_at(x.right_line, 3.0)
+      pos_ = -(y0l_ + y0r_) / 2 if (y0l_ is not None and y0r_ is not None) else 0.0
+      self.state = 'center' if (pos_ - self.target.offset) < 0.15 or self.target.x < -1.0 else 'centermove'
+    goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold', 'center', 'centermove') and not self.target.blocked and not self.target.late and
+                                  (not self.target.center or self.target.center_go)) else 0.0
+    step = (c.center_rate if (self.target is not None and self.target.center_go) else c.offset_rate) * x.dt
     self.offset_cmd += max(-step, min(step, goal - self.offset_cmd))
 
     # 운전자가 핸들을 잡았거나, 차선 변경 중이거나, 조향 제어가 꺼져 있으면 보정을 즉시 0으로(운전자·차선변경과 반대로 조향하지 않게)
@@ -253,4 +320,5 @@ class EdgeAvoider:
     if t is None and abs(self.offset_cmd) < 0.02:
       return ''
     where = f"{t.side}{t.x:.0f}m/{t.y:+.1f}" if t is not None else '-'
-    return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}"
+    onc = f":onc{self.onc_near:.0f}" if self.onc_near is not None else ""
+    return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}{onc}"

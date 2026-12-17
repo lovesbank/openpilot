@@ -158,6 +158,8 @@ class DesireHelper:
     self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
     self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
     self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
+    self.k9CenterPassMode = 0   # 중앙선 넘어 비켜가기: 0 끔, 1 판단만, 2 적용(K9EdgeAvoidMode 2와 함께)
+    self.k9_live_tracks = None  # modeld가 넣어 줌
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
     self.k9ExitEarly = 1        # 0 끔, 1 켬
     self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
@@ -224,6 +226,10 @@ class DesireHelper:
         self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
       except Exception:
         self.k9EdgeAvoidMode = 0
+      try:
+        self.k9CenterPassMode = self.params.get_int("K9CenterPassMode")
+      except Exception:
+        self.k9CenterPassMode = 0
       try:
         self.k9ExitEarly = self.params.get_int("K9ExitEarly")
       except Exception:
@@ -1148,7 +1154,7 @@ class DesireHelper:
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
     # K9: 길가·갓길 정차 차량 비켜가기 (차선 안에서만, 곡률 보정값은 modeld가 적용)
-    self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active)
+    self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active, carrotMan)
     # K9: 판단 결과를 modelV2.meta.desireLog 끝에 붙여 로그·알림에 쓴다.
     base_log = self.desireLog.split(" |K9")[0]
     k9_parts = []
@@ -1279,10 +1285,11 @@ class DesireHelper:
       self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
     return False
 
-  def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active):
+  def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active, carrotMan=None):
     """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""
     edge = self.k9_edge
     edge.cfg.mode = int(self.k9EdgeAvoidMode)
+    edge.cfg.center_mode = self.k9CenterPassMode >= 1 and edge.cfg.mode >= 1
     if edge.cfg.mode <= 0:
       edge.reset()
       edge.offset_cmd = 0.0
@@ -1301,11 +1308,21 @@ class DesireHelper:
       left = (list(lines[1].x), list(lines[1].y))
       right = (list(lines[2].x), list(lines[2].y))
       probs = (float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))
+      # 중앙선 넘어 비켜가기 조건: 일반도로(티맵 제한속도 100 미만), 레이더 전체 물체가 최근 것, 왼쪽 후측방 경고·옆 물체 없음
+      onc = ()
+      lt = self.k9_live_tracks
+      if lt is not None:
+        onc = tuple((float(p.dRel), -float(p.yRel), float(p.vLead)) for p in lt.points)
+      road = int(getattr(carrotMan, 'nRoadLimitSpeed', 0)) if carrotMan is not None else 0
+      center_road_ok = (lt is not None and 0 < road < 100 and not carstate.leftBlindspot and self.left.bsd_hold_counter == 0 and
+                        not self.left.side_object_detected and not carstate.leftBlinker and not carstate.rightBlinker)
       x = EdgeInput(dt=DT_MDL, v_ego=v_ego, lat_active=bool(lateral_active),
                     lane_change_active=self.lane_change_state != LaneChangeState.off,
                     driver_steering=bool(carstate.steeringPressed), leads=leads, radar=radar,
-                    left_line=left, right_line=right, lane_probs=probs)
+                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc)
       dk = edge.update(x)
+      if edge.target is not None and edge.target.center and self.k9CenterPassMode < 2:
+        dk = 0.0                     # 판단만(모드 1): 중앙선 쪽으로는 움직이지 않음
       if (edge.cfg.mode >= 2 and edge.state == 'blocked' and edge.target is not None and not edge.target.prompted and
           self.lane_change_state == LaneChangeState.off):
         edge.target.prompted = True  # 물체 하나에 한 번만 알림
