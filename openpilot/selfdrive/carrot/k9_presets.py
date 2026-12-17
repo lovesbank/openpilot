@@ -29,6 +29,11 @@ PRESETS = [
     "K9HighwayRampMin": 68,
     "AutoTurnControlHighwaySpeed": 80,
   }),
+  # 2: 2026-12-17 23시 진욱님 선택(주행 000001f8 우회전 분석 뒤): 좌·우회전 전 시속 15까지 감속, 700m 전부터 차로 옮기기
+  (2, {
+    "AutoTurnControlSpeedTurn": 15,
+    "K9AtcTurnStartDist": 700,
+  }),
 ]
 
 

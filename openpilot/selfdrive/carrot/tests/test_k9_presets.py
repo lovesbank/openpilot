@@ -18,7 +18,8 @@ def test_applies_once_and_keeps_later_manual_changes():
   assert all(c[0] != "CustomSR" for c in changed)          # 이미 같은 값은 건드리지 않음
   assert p.s["K9PresetVersion"] == kp.PRESETS[-1][0]
   p.s["CustomSteerMax"] = 409                               # 진욱님이 메뉴에서 되돌림
-  assert kp.apply_k9_presets(p) == [] and p.s["CustomSteerMax"] == 409
+  p.s["AutoTurnControlSpeedTurn"] = 0
+  assert kp.apply_k9_presets(p) == [] and p.s["CustomSteerMax"] == 409 and p.s["AutoTurnControlSpeedTurn"] == 0
 
 
 def test_skips_keys_missing_on_this_branch():
@@ -43,3 +44,10 @@ def test_bool_values_use_bool_api_and_manual_values_are_recorded():
   assert all(c[0] != "AutoBlinkerControl" for c in changed)
   v = dict(kp.PRESETS[0][1])
   assert (v["K9AtcForkStartDist"], v["K9HighwayRampMin"], v["AutoTurnControlHighwaySpeed"]) == (700, 68, 80)
+
+
+def test_bundle_2_applies_on_top_of_bundle_1():
+  p = FakeParams({"K9PresetVersion": 1, "CustomSteerMax": 409, "AutoTurnControlSpeedTurn": 0, "K9AtcTurnStartDist": 0})
+  changed = kp.apply_k9_presets(p)
+  assert sorted(c[0] for c in changed) == ["AutoTurnControlSpeedTurn", "K9AtcTurnStartDist"]
+  assert (p.s["AutoTurnControlSpeedTurn"], p.s["K9AtcTurnStartDist"], p.s["CustomSteerMax"], p.s["K9PresetVersion"]) == (15, 700, 409, 2)
