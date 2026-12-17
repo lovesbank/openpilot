@@ -20,6 +20,10 @@
 - 판단 기록: desireLog의 " |K9EV:<상태>:<쪽><거리>/<위치>:off<폭>:dk<보정>"
 - 로그 재생(000001e9·ea·ee, 약 103분): 판단 0건(기둥·가드레일 오판 없음). 실제 길가 정차 차량을 지나간 장면이 로그에 없어 동작 검증은 아직 안 됨
 
+## 1-3. 분기 자동 차선변경 시작 거리
+- selfdrive/carrot/carrot_serv.py update_auto_turn: 설정 K9AtcForkStartDist(m, 기본 0 = 원래 값). 고속도로·자동차전용도로로 확인된 좌·우 분기에서만 ATC 차선변경 시작 거리를 max(원래 값, 설정)으로 늘림. 차선변경 승인 조건(점선·옆 차·사각지대 등)은 그대로
+- 근거: 2026-12-17 주행 000001ef 우측 분기에서 350m 앞에서야 준비 시작 → 운전자가 먼저 핸들 조작 → ATC 취소. 실차 검증 전
+
 ## 2. 외부 전송: 자동은 끔, 수동만 허용
 - 당근웹 "로그 보내기"를 직접 누를 때만 진단 로그 전송(carrot_man.py tmux_send, manual=True)
 - openpilot/selfdrive/carrot/k9_privacy.py (새 파일): BLOCK_EXTERNAL_REPORTS = True

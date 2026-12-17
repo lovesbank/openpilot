@@ -17,7 +17,8 @@
             "AutoTurnControlRightLaneChange",
             "AutoTurnControlSpeedTurn",
             "AutoTurnControlTurnEnd",
-            "AutoTurnMapChange"
+            "AutoTurnMapChange",
+            "K9AtcForkStartDist"
           ]
         },
         {
@@ -5277,6 +5278,22 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
+    },
+    {
+      "group": "조향일반",
+      "name": "K9AtcForkStartDist",
+      "title": "K9 분기 차선변경 시작 거리(m)",
+      "descr": "0: 원래 값(제한속도 100km 도로 350m 앞)\n고속도로·자동차전용도로의 좌·우 분기에서 ATC 자동 차선변경을 이 거리부터 시작합니다. 권장 700. 차선·옆 차·사각지대 확인은 그대로입니다. 순정 내비·당근 내비 경로 모두 적용.",
+      "egroup": "LAT",
+      "etitle": "K9 fork lane-change start distance (m)",
+      "edescr": "0: stock (350 m at 100 km/h roads). On confirmed motorways, ATC fork lane change starts from this distance. Suggested 700.",
+      "cgroup": "转向",
+      "ctitle": "K9 分岔变道起始距离(m)",
+      "cdescr": "0: 原值. 高速公路分岔时从该距离开始自动变道.",
+      "min": 0,
+      "max": 1500,
+      "default": 0,
+      "unit": 50
     }
   ]
 }
