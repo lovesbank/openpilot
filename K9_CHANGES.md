@@ -150,3 +150,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 
 ## 2026-12-17 당근웹 도구 브랜치 변경에 새 브랜치가 보이게
 - server/features/tools/dispatcher.py: 브랜치 목록·브랜치 변경 전에 `git remote set-branches origin "*"` 실행(4곳). 콤마 설치기가 `--depth=1`(한 브랜치만)로 복제해서 같은 저장소의 다른 브랜치(k9-1.0.0)가 목록에 안 나오던 것을 해결.
+
+## 2026-12-17 k9-1.0.0 브랜치 (실차 미검증)
+- 구성: k9 브랜치(0358391) + G4iwnl/g4-1.0.0 의 유일한 추가 커밋 f60e5ce "Apply openpilot v1.0 Scarab driving model" (충돌 없음).
+- 바뀐 파일 3개: selfdrive/modeld/compile_modeld.py, selfdrive/modeld/modeld.py, selfdrive/modeld/models/driving_supercombo.onnx (60.8MB → 69.7MB).
+- K9 기능(가장자리 회피 dk, liveTracks, NOO, 정지차 판단, 나들목 기억 등)은 그대로 유지됨을 코드로 확인.
+- 확인한 것: 문법 검사, 새 모델 파일을 PC(CPU)에서 6프레임 실행해 출력 2580개가 정상 숫자이고 K9 로직이 쓰는 출력(차선·도로경계·앞차·경로)이 같은 모양으로 나옴, 관련 테스트 실패 목록이 k9와 동일(추가 1건은 순정 g4-1.0.0에서도 똑같이 실패하는 원본 테스트).
+- 확인 못 한 것: 콤마 3X에서 모델 변환(첫 부팅) 성공 여부·소요 시간, 실행 시간/발열, 실제 주행 품질.
