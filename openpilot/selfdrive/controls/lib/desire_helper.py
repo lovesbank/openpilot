@@ -1,4 +1,5 @@
 import math
+from collections import deque  # K9
 import time
 
 from openpilot.cereal import log
@@ -155,6 +156,12 @@ class DesireHelper:
     self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
     self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
     self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
+    # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
+    self.k9ExitEarly = 1        # 0 끔, 1 켬
+    self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
+    self._k9_exit_count = 0
+    self.k9_exit_open = False
+    self.k9_exit_wait = False
 
     # misc
     self.prev_desire_enabled = False
@@ -204,6 +211,10 @@ class DesireHelper:
         self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
       except Exception:
         self.k9EdgeAvoidMode = 0
+      try:
+        self.k9ExitEarly = self.params.get_int("K9ExitEarly")
+      except Exception:
+        self.k9ExitEarly = 0
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -718,6 +729,43 @@ class DesireHelper:
           (not side.side_object_detected) and
           (side.bsd_hold_counter == 0)
         )
+      # K9: 분기 진출 차로가 열리기 시작하면(도로 끝이 3초 전보다 0.8m 이상 넓어지고 3m 이상) 바로 시작 조건으로 인정.
+      # 옆 차·사각지대·차선 종류 등 나머지 확인은 원래대로 뒤에서 한다.
+      self.k9_exit_open = False
+      try:
+        # 깜박이를 안 켠 경우(차가 스스로 하는 경로 차선변경)와 운전자가 같은 방향 깜박이를 켠 경우 모두 해당
+        k9_fork = ((self.atc_type == "fork right" and blinker_state == BLINKER_RIGHT) or
+                   (self.atc_type == "fork left" and blinker_state == BLINKER_LEFT))
+        k9_dist = float(getattr(carrotMan, "xDistToTurn", 0))
+        if self.k9ExitEarly > 0 and k9_fork and 60.0 < k9_dist < 450.0:
+          edge_now = float(side.dist_to_edge)
+          self._k9_exit_edge.append(edge_now)
+          widened = edge_now >= 3.0 and edge_now - min(self._k9_exit_edge) >= 0.8 and len(self._k9_exit_edge) >= 10
+          self._k9_exit_count = self._k9_exit_count + 1 if widened else 0
+          self.k9_exit_open = self._k9_exit_count >= 3
+        else:
+          self._k9_exit_edge.clear()
+          self._k9_exit_count = 0
+        # 진출 차로가 아직 안 열렸는데(옆 차로 없음 + 도로 끝까지 3.2m 미만 = 갓길뿐) 갓길 쪽으로 차선변경을 시작하지 않게 대기.
+        # 깜박이를 미리 켠 경우에도 진출 차로가 열릴 때까지 기다린다.
+        # (원본은 폭 2.5m 넘는 갓길도 '차로 있음'으로 보므로, 옆 차선 줄이 실제로 보이는지로 판단)
+        if (self.k9ExitEarly > 0 and k9_fork and 60.0 < k9_dist < 1500.0 and side.lane_exist_count.counter <= 0 and
+            float(side.dist_to_edge) < 3.2 and not self.k9_exit_open and
+            self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)):
+          side.lane_available = False      # 다음 주기에 다시 계산되는 값이라 이번 주기만 막는다
+          side.edge_available = False
+          side.lane_change_available_geom = False
+          side.lane_change_available = False
+          auto_lane_change_trigger = False
+          self.k9_exit_wait = True
+        else:
+          self.k9_exit_wait = False
+      except Exception:
+        self.k9_exit_open = False
+      if (self.k9_exit_open and not auto_lane_change_trigger and (self.auto_lane_change_enable or driver_enabled) and
+          not (atc_lane_change_manual_only and not driver_enabled) and
+          side.edge_available and not side.side_object_detected and side.bsd_hold_counter == 0):
+        auto_lane_change_trigger = True
       self.desireLog = (
         f"{side.name}:ALC={self.auto_lane_change_enable}, "
         #f"L={side.lane_available},E={side.edge_available}, "

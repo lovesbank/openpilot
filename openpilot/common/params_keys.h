@@ -398,6 +398,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"K9CurveLearnMode", {PERSISTENT, INT, "1"}},
     {"K9AtcForkAuto", {PERSISTENT, INT, "0"}},
     {"K9AtcGapMode", {PERSISTENT, INT, "1"}},
+    {"K9ExitEarly", {PERSISTENT, INT, "1"}},
     {"K9CurveLearnData", {PERSISTENT, STRING}},
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},
     {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},

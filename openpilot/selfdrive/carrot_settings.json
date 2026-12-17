@@ -21,6 +21,7 @@
             "K9AtcForkStartDist",
             "K9AtcForkAuto",
             "K9AtcGapMode",
+            "K9ExitEarly",
             "K9HighwayRampMin",
             "AutoTurnControlHighwaySpeed"
           ]
@@ -5330,6 +5331,22 @@
       "cdescr": "0: 关, 1: 仅记录, 2: 减速让隙",
       "min": 0,
       "max": 2,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9ExitEarly",
+      "title": "K9 진출 차로 일찍 들어가기(1)",
+      "descr": "0:끔(원래 동작)\n1:고속도로 분기에서 진출 차로가 아직 안 열렸으면 갓길 쪽으로 움직이지 않고 기다렸다가, 열리기 시작하면 바로 시작 조건으로 인정합니다. 깜박이를 미리 켜 두면 차로가 열리는 즉시 들어갑니다. 깜박이가 없으면 차의 카메라가 점선을 확인한 뒤 들어갑니다.",
+      "egroup": "LAT",
+      "etitle": "K9 enter exit lane early(1)",
+      "edescr": "1: wait for the exit lane instead of the shoulder, start as soon as it opens (immediately with driver blinker)",
+      "cgroup": "转向",
+      "ctitle": "K9 提前进入出口车道(1)",
+      "cdescr": "1: 出口车道打开后立即进入",
+      "min": 0,
+      "max": 1,
       "default": 1,
       "unit": 1
     },
