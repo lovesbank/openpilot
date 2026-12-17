@@ -387,6 +387,17 @@ class SelfdriveD:
     except Exception:
       pass
 
+    # K9: 경로 차선변경(진출·회전 준비)이 1초 넘게 대기 중이면 화면에 알림
+    try:
+      k9_atc = str(self.sm['carrotMan'].atcType) if self.sm.alive['carrotMan'] else ''
+      k9_wait = (self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange and
+                 k9_atc in ('fork right', 'fork left', 'atc right', 'atc left'))
+      self._k9_wait_frames = getattr(self, '_k9_wait_frames', 0) + 1 if k9_wait else 0
+      if self._k9_wait_frames > 100:
+        self.events.add(EventName.k9ExitWaitRight if 'right' in k9_atc else EventName.k9ExitWaitLeft)
+    except Exception:
+      pass
+
     # K9: 오토크루즈 켜짐/꺼짐이 바뀌면 화면에 안내(오토크루즈 설정이 0이면 안내하지 않음)
     try:
       k9_cancel = bool(self.sm['carState'].cruiseCancelState)

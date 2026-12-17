@@ -74,3 +74,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 4번 진출 틈 만들기: k9_exit_assist.GapMaker + carrot_serv.py(속도 원인 k9gap). 설정 K9AtcGapMode(0 끔, 1 판단만[기본], 2 감속 적용: 8km/h, 최저 60, 15초까지).
 - 5번 주행 성적표: 분석 도구 tools/drive_report.py(브랜치 밖, PC·클라우드). 내 운전 배우기 오프라인 분석: tools/learn_my_driving.py
 - 시험: tools/test_k9_new.py 통과, 기존 자동 시험 결과 변경 없음. 실차 검증 전.
+
+## 2026-12-17 영광 나들목 진출 분석과 반영
+- 로그 000001f0 구간 9~10: 분기 차선변경은 699m 전에 준비 시작(K9AtcForkStartDist 700 작동). 당시 맨 오른쪽 차로라 옮길 차로가 없어 27초 대기, 진출 차로가 열린 직후(약 180m 전) 운전자가 핸들을 밀어 시작. 운전자 손 힘을 지우고 재생하면 기존 코드도 0.1초 뒤(143m 전)에 스스로 시작.
+- 대기 중 화면 표시가 없었음(원본 알림 크기 none) → 알림 추가: k9ExitWaitRight @140, k9ExitWaitLeft @141 ("오른쪽 진출 준비 중" 등), selfdrived.py.
+- 당근 원본 carrot-wip 수정 5건 반영(afc2518, a5350e3, fc3d9d1, 61cd4b8, 44540dd): 경로 커브 감속 계산 교체, ATC 실선 뒤 1초 대기 삭제·새 차로 재확인. 같은 장면 재생에서 차선변경 시작이 143m 전 → 169m 전(1.3초 빨라짐).

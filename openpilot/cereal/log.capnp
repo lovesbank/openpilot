@@ -174,6 +174,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     k9ReturnRight @137;
     k9AutoCruiseOn @138;
     k9AutoCruiseOff @139;
+    k9ExitWaitRight @140;
+    k9ExitWaitLeft @141;
 
     soundsUnavailableDEPRECATED @47;
   }

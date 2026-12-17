@@ -1188,6 +1188,19 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
+  # K9: 진출·회전을 위한 차선변경이 대기 중임을 알림(원래는 대기 중 화면 표시가 없어 차가 안 움직이는 것처럼 보였음)
+  EventName.k9ExitWaitRight: {
+    ET.WARNING: Alert(
+      "오른쪽 진출 준비 중", "차로가 열리고 안전하면 자동으로 이동합니다",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
+  },
+  EventName.k9ExitWaitLeft: {
+    ET.WARNING: Alert(
+      "왼쪽 이동 준비 중", "차로가 열리고 안전하면 자동으로 이동합니다",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
+  },
   # K9: 오토크루즈 켜짐/꺼짐 안내(핸들 CANCEL = 꺼짐, RES·SET·+/- = 켜짐)
   EventName.k9AutoCruiseOn: {
     ET.WARNING: Alert(
