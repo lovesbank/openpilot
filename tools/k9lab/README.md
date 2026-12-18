@@ -19,6 +19,7 @@
 | frame | 영상과 로그 시각 정확히 맞춰 한 장면 뽑기 (`--seg 구간 --t 52`) → jpg + 그때 상태 글 |
 | can | CAN 신호 해독(opendbc DBC): 메시지별 주기·누락 + 신호 시간표 (`--msgs MDPS12,SAS11`) |
 | plot | 그래프 그림(PlotJuggler 대신): `--seg 구간 --sig v_kph,steer_deg,hand --t0 44 --t1 60` → png |
+| stats | 주행별 통계 비교(자동조향 비율·속도·횡가속·급감속·손 힘·조향 모터 정지) |
 | optimize | Optuna 설정 후보 찾기 (`--space "K9ForkLateCut=10:40" --only 구간 --study 이름`) → PARAMETER_OPTIMIZATION/ (차에 자동 적용 안 함) |
 
 공통: `--only 구간이름조각,…` `--budget 초` `--redo`

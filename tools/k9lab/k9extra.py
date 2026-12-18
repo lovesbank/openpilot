@@ -9,6 +9,7 @@
            → LOG_ANALYSIS/K9LAB/can/<구간>.parquet + 주기 표
   plot     그래프 그림(PlotJuggler 대신, 화면 없는 곳용): table 신호 여러 개를 시간축으로 (--seg 구간 --sig v_kph,steer_deg,hand --t0 --t1)
            → LOG_ANALYSIS/K9LAB/plots/*.png
+  stats    주행별 통계 비교(자동조향 비율, 속도, 횡가속, 급감속, 손 힘, 조향 모터 정지)
   optimize Optuna로 설정 후보 찾기(로그 재생 점수). --space "K9ForkLateCut=10:40,K9ExitEarly=0:2" --only 구간들 --study 이름
            → PARAMETER_OPTIMIZATION/optuna/<이름>.db (이어서 계속), 결과 CANDIDATES/<이름>_<날짜>.json. 차에 자동 적용 안 함.
 원본 로그는 읽기만 한다.
@@ -43,7 +44,7 @@ def build_table(f):
                        mdps_pause=bool(cs.steerFaultTemporary), k_des=ctl.desiredCurvature, k_act=yaw / max(v, 0.5), lat_acc=v * yaw,
                        lat=gps.latitude if gps else None, lon=gps.longitude if gps else None, gps_kph=gps.speed * 3.6 if gps else None,
                        imu_x=av[0], imu_y=av[1], imu_z=av[2], yaw_rate=yaw))
-  df = pl.DataFrame(rows)
+  df = pl.DataFrame(rows, infer_schema_length=None)
   os.makedirs(TAB, exist_ok=True)
   out = os.path.join(TAB, K.seg_name(f) + '.parquet')
   df.write_parquet(out)
@@ -192,6 +193,21 @@ def cmd_plot(a):
   out = os.path.join(d, f'{a.seg}_{a.t0:.0f}-{a.t1:.0f}.png'); fig.savefig(out, dpi=110); print('저장:', out)
 
 
+def cmd_stats(a):
+  """주행(경로)별 통계 비교: 자동조향 비율, 평균·최고 속도, 큰 횡가속·급감속 수, 조향 모터 정지 수, 손 힘."""
+  import duckdb
+  q = f"""select split_part(filename_base, '--', 1) as 주행, count(distinct filename_base) as 구간, round(count(*)/20/60,1) as 분,
+    round(100*avg(lat_active::int),1) as 자동조향pct, round(avg(v_kph),0) as 평균시속, round(max(v_kph),0) as 최고시속,
+    round(quantile_cont(abs(lat_acc),0.99),2) as 횡가속99, sum((a<=-3.0)::int) as 급감속점, round(avg(abs(hand)),0) as 손힘평균,
+    sum(mdps_pause::int) as 모터정지점
+    from (select *, regexp_replace(filename, '^.*/', '') as filename_base from read_parquet('{TAB}/*.parquet', filename=true))
+    group by 1 order by 1"""
+  df = duckdb.sql(q).df()
+  d = os.path.join(K.OUT, 'stats'); os.makedirs(d, exist_ok=True)
+  p = os.path.join(d, f'route_stats_{datetime.date.today():%Y%m%d}.csv'); df.to_csv(p, index=False, encoding='utf-8-sig')
+  print(df.to_string(index=False)); print('저장:', p)
+
+
 def cmd_optimize(a):
   import optuna
   space = {}
@@ -245,13 +261,13 @@ def cmd_optimize(a):
 
 def main():
   ap = argparse.ArgumentParser()
-  ap.add_argument('cmd', choices=['table', 'anomaly', 'frame', 'optimize', 'can', 'plot'])
+  ap.add_argument('cmd', choices=['table', 'anomaly', 'frame', 'optimize', 'can', 'plot', 'stats'])
   ap.add_argument('--only'); ap.add_argument('--budget', type=float, default=150); ap.add_argument('--redo', action='store_true')
   ap.add_argument('--seg'); ap.add_argument('--t', type=float, default=0)
   ap.add_argument('--space'); ap.add_argument('--study', default='k9'); ap.add_argument('--trials', type=int, default=50)
   ap.add_argument('--msgs'); ap.add_argument('--sig'); ap.add_argument('--t0', type=float, default=0); ap.add_argument('--t1', type=float, default=60)
   a = ap.parse_args()
-  dict(table=cmd_table, anomaly=cmd_anomaly, frame=cmd_frame, optimize=cmd_optimize, can=cmd_can, plot=cmd_plot)[a.cmd](a)
+  dict(table=cmd_table, anomaly=cmd_anomaly, frame=cmd_frame, optimize=cmd_optimize, can=cmd_can, plot=cmd_plot, stats=cmd_stats)[a.cmd](a)
 
 
 if __name__ == '__main__':
