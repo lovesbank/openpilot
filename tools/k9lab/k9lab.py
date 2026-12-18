@@ -339,8 +339,10 @@ def cmd_summary(a):
   R = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(d, '*.json')))]
   if a.only:
     R = [r for r in R if any(p in r.get('seg', '') for p in a.only.split(','))]
-  print(f'{a.what}: 구간 {len(R)}개 (결과 폴더 {d})')
+  bad = [r for r in R if 'error' in r]
+  print(f'{a.what}: 구간 {len(R)}개 (결과 폴더 {d})' + (f' — 읽기 실패 {len(bad)}개: ' + ', '.join(r['seg'] for r in bad) if bad else ''))
   a.what = a.what.split('_')[0]
+  if a.what != 'report': R = [r for r in R if 'error' not in r]
   if a.what == 'report':
     for r in R:
       if 'error' in r: print(r['seg'], '오류', r['error']); continue
