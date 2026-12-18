@@ -27,7 +27,8 @@ def test_applies_once_and_keeps_later_manual_changes():
 def test_skips_keys_missing_on_this_branch():
   p = FakeParams({"K9PresetVersion": 0}, known={"K9PresetVersion", "CustomSteerMax"})
   changed = kp.apply_k9_presets(p)
-  assert [c[0] for c in changed] == ["CustomSteerMax"] and "K9LowSpeedTurnMin" not in p.s
+  assert {c[0] for c in changed} == {"CustomSteerMax"} and "K9LowSpeedTurnMin" not in p.s
+  assert p.s["CustomSteerMax"] == 409          # 묶음 1(450) 뒤 묶음 11이 409로 되돌림
 
 
 def test_preset_keys_exist_in_params_keys():
