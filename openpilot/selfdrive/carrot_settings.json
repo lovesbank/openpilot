@@ -26,6 +26,7 @@
             "K9ForkCancelHold",
             "K9ExitHugMode",
             "K9ForkLateCut",
+            "K9AtcLeftAuto",
             "K9ExitMemMode",
             "K9NooMode",
             "K9StopObstacleMode",
@@ -5407,6 +5408,22 @@
       "min": 0,
       "max": 50,
       "default": 20,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9AtcLeftAuto",
+      "title": "K9 좌회전·왼쪽 분기 차로 자동 옮기기(0)",
+      "descr": "0:원래대로(왼쪽은 깜빡이나 핸들로 확인해야 옮김)\n1:깜빡이·핸들 없이 자동으로 옮김. 단 왼쪽 차선이 점선으로 1초 이상 보이고, 레이더에 왼쪽 마주 오는 차가 없을 때만(중앙선 넘기 방지). 옆 차·사각지대 확인은 그대로.",
+      "egroup": "LAT",
+      "etitle": "K9 auto left ATC lane change(0)",
+      "edescr": "0: left needs driver confirm (original). 1: automatic when the left line is dashed for 1 s and radar sees no oncoming traffic on the left.",
+      "cgroup": "转向",
+      "ctitle": "K9 auto left ATC lane change(0)",
+      "cdescr": "0 original, 1 automatic when safe",
+      "min": 0,
+      "max": 1,
+      "default": 0,
       "unit": 1
     },
     {
