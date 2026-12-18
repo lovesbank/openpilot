@@ -80,7 +80,41 @@ PRESETS = [
   (9, {
     "K9CurveLearnSeed": {"b0-60": [2.3], "b60-100": [1.05, 2.93], "b100-150": [0.99, 1.17, 1.24, 1.7], "b150-250": [1.12, 1.07, 0.79]},
   }),
+  # 10: 2026-12-18 21:30 진욱님 지시("아이디어 반영해"): 분기 앞 차로 안 미리 붙기(2), 지금까지 로그에서 찾은 나들목 2곳을
+  #     나들목 기억에 미리 넣음(차에 이미 있는 곳은 건드리지 않음). 늦은 자동 진입 막기(2초)는 기본값으로 켜짐.
+  (10, {
+    "K9ExitHugMode": 2,
+    "K9ExitMemSeed": [
+      {"lat": 35.414021, "lon": 126.656616, "hdg": 316.0, "side": "L", "dist": 244.0, "n": 1},
+      {"lat": 35.302544, "lon": 126.559864, "hdg": 207.0, "side": "R", "dist": 253.5, "n": 2},
+      {"lat": 34.987526, "lon": 127.512573, "hdg": 101.0, "side": "R", "dist": 99.0, "n": 2},
+      {"lat": 34.917641, "lon": 127.547791, "hdg": 211.0, "side": "R", "dist": 254.0, "n": 1},
+    ],
+  }),
 ]
+
+
+def _seed_exit_mem(params, seed) -> bool:
+  """나들목 기억에 로그에서 찾은 곳을 합친다. 같은 쪽·150m 안에 이미 저장된 곳이 있으면 넣지 않는다."""
+  import json
+  from openpilot.selfdrive.carrot.k9_exit_memory import _dist_m
+  raw = params.get("K9ExitMemData")
+  raw = raw.decode() if isinstance(raw, bytes) else (raw or "")
+  try:
+    data = json.loads(raw) if raw else []
+  except Exception:
+    data = []
+  if not isinstance(data, list):
+    data = []
+  added = False
+  for e in seed:
+    near = any(x.get("side") == e["side"] and _dist_m(float(x["lat"]), float(x["lon"]), e["lat"], e["lon"]) < 150.0 for x in data)
+    if not near and len(data) < 30:
+      data.append(dict(e))
+      added = True
+  if added:
+    params.put("K9ExitMemData", json.dumps(data, separators=(",", ":")))
+  return added
 
 
 def _seed_curve_learn(params, seed) -> bool:
@@ -117,6 +151,10 @@ def apply_k9_presets(params) -> list:
       continue
     for key, value in values.items():
       try:
+        if key == "K9ExitMemSeed":
+          if params.check_key("K9ExitMemData") and _seed_exit_mem(params, value):
+            changed.append((key, "", "seeded"))
+          continue
         if key == "K9CurveLearnSeed":
           if params.check_key("K9CurveLearnData") and _seed_curve_learn(params, value):
             changed.append((key, "", "seeded"))
