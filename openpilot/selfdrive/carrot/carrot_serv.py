@@ -283,6 +283,7 @@ class CarrotServ:
 
 
     self.atc_paused = False
+    self._k9_fork_against_t = None
     self.atc_activate_count = 0
     self.atc_approach = None
     self.atc_turn_angle = None  # [x_turn_info, x_dist_to_turn, angle]
@@ -370,6 +371,8 @@ class CarrotServ:
     self.k9AtcForkAuto = self._get_int_param("K9AtcForkAuto", 0)
     # K9: 진출 차선변경이 옆 차 때문에 대기할 때 틈 만들기. 0 끔, 1 판단만 기록, 2 감속 적용
     self.k9AtcGapMode = self._get_int_param("K9AtcGapMode", 1)
+    self.k9ForkCancelHold = self._get_int_param("K9ForkCancelHold", 5)
+    self.k9ExitMemMode = self._get_int_param("K9ExitMemMode", 1)
     self.k9StopObstacleMode = self._get_int_param("K9StopObstacleMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
@@ -1627,6 +1630,23 @@ class CarrotServ:
       latch[2] = True
     return latch[2]
 
+  def _k9_exit_mem_speed(self, side, dist_to_turn):
+    """기억한 나들목이면 (목표 속도, 열리는 거리). 저장 자료는 5초에 한 번만 다시 읽는다(부하 없음)."""
+    try:
+      now = time.monotonic()
+      if now - getattr(self, "_k9_mem_read_t", -1e9) > 5.0:
+        self._k9_mem_read_t = now
+        data = self.params.get("K9ExitMemData")
+        data = data.decode() if isinstance(data, bytes) else (data or "")
+        self._k9_mem_entries = json.loads(data) if data else []
+      entries = getattr(self, "_k9_mem_entries", [])
+      if not entries:
+        return None
+      from openpilot.selfdrive.carrot.k9_exit_memory import approach_speed_kph
+      return approach_speed_kph(entries, float(self.vpPosPointLat), float(self.vpPosPointLon), float(self.bearing), side, float(dist_to_turn))
+    except Exception:
+      return None
+
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
                        controlled_access=None):
     use_stock_settings = self._use_vehicle_navi_atc_settings()
@@ -1701,6 +1721,20 @@ class CarrotServ:
         8: {"type": "straight", "speed": stop_speed, "dist": stop_dist_for_speed, "start": 1000},
     }
 
+    # K9 나들목 기억 모드 2: 기억한 나들목(진출 차로가 짧게 열리는 곳)에서는 분기 앞 속도를 더 낮춰 차선변경 시간을 번다.
+    # 속도 목표만 낮춘다(기존 가감속 경로가 수행). 차선변경 시작 조건은 바꾸지 않는다.
+    self.k9_exit_mem_speed = 0.0
+    if check_steer and controlled_access and x_turn_info in (3, 4) and getattr(self, "k9ExitMemMode", 0) >= 2:
+      mem = self._k9_exit_mem_speed("R" if x_turn_info == 4 else "L", x_dist_to_turn)
+      if mem is not None:
+        mem_speed, open_dist = mem
+        for key in (3, 4):
+          entry = turn_info_mapping[key]
+          if entry["speed"] <= 0 or mem_speed < entry["speed"]:
+            entry["speed"] = mem_speed
+          entry["dist"] = max(entry["dist"], open_dist + 20.0)
+        self.k9_exit_mem_speed = mem_speed
+
     default_mapping = {"type": "none", "speed": 0, "dist": 0, "start": 1000}
 
     mapping = turn_info_mapping.get(x_turn_info, default_mapping)
@@ -1737,12 +1771,22 @@ class CarrotServ:
         if not self.atc_paused:
           steering_pressed = sm["carState"].steeringPressed
           steering_torque = sm["carState"].steeringTorque
-          if steering_pressed and steering_torque < 0 and atc_type in ["fork left", "atc left"]:
-            self.atc_paused = True
-          elif steering_pressed and steering_torque > 0 and atc_type in ["fork right", "atc right"]:
-            self.atc_paused = True
+          against = steering_pressed and ((steering_torque < 0 and atc_type in ["fork left", "atc left"]) or
+                                          (steering_torque > 0 and atc_type in ["fork right", "atc right"]))
+          # K9: 분기 안내 중 반대 방향 핸들 힘이 한 번 스친 것만으로 분기를 취소하지 않는다(당근 사용자 bin9208 a45b0e2와 같은 0.5초).
+          # K9ForkCancelHold(0.1초 단위, 기본 5). 0이면 원래대로 즉시 취소.
+          now = time.monotonic()
+          hold = max(0.0, min(2.0, getattr(self, "k9ForkCancelHold", 5) * 0.1))
+          if against:
+            if self._k9_fork_against_t is None:
+              self._k9_fork_against_t = now
+            if now - self._k9_fork_against_t >= hold:
+              self.atc_paused = True
+          else:
+            self._k9_fork_against_t = None
       else:
         self.atc_paused = False
+        self._k9_fork_against_t = None
 
       if self.atc_paused:
         atc_type += " canceled"

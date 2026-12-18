@@ -115,3 +115,32 @@ class ExitMemory:
     self._cand = None
     self._started = False
     self._learned = False
+
+
+# ---- 모드 2: 기억한 나들목 앞 미리 감속 ----
+APPROACH_SEC = 6.0                    # 진출 차로가 열린 지점부터 분기점까지 확보할 시간
+APPROACH_MIN_KPH = 55.0               # 아무리 짧은 진출 차로라도 이보다 느리게는 만들지 않음
+APPROACH_MATCH_M = 150.0              # 저장 지점까지 거리와 '남은 거리 차이'가 이만큼 안에서 맞아야 같은 나들목
+
+
+def approach_speed_kph(entries, lat, lon, hdg, side, dist_to_turn):
+  """기억한 나들목이면 (목표 속도 km/h, 진출 차로가 열리는 남은 거리 m), 아니면 None.
+  진출 차로가 짧게 열리는 나들목(예: 100m)에서 차선변경 시간을 벌기 위한 값. 차선변경 판단에는 쓰지 않는다."""
+  try:
+    if not ExitMemory._gps_ok(lat, lon) or not (0.0 < dist_to_turn < 1500.0):
+      return None
+    best = None
+    for e in entries:
+      if e.get("side") != side or _hdg_diff(float(e["hdg"]), hdg) > 45.0:
+        continue
+      d = _dist_m(lat, lon, float(e["lat"]), float(e["lon"]))
+      if abs(d - max(0.0, dist_to_turn - float(e["dist"]))) > APPROACH_MATCH_M and d > APPROACH_MATCH_M:
+        continue
+      if best is None or d < best[0]:
+        best = (d, e)
+    if best is None:
+      return None
+    open_dist = float(best[1]["dist"])
+    return max(APPROACH_MIN_KPH, open_dist / APPROACH_SEC * 3.6), open_dist
+  except Exception:
+    return None
