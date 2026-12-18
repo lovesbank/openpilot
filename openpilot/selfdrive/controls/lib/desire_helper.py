@@ -159,6 +159,8 @@ class DesireHelper:
     self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
     self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
     self.k9_hug = ExitHug()
+    self.k9AtcLeftAuto = 0
+    self._k9_left_dash = 0
     self.k9ExitHugMode = 1
     self.k9ForkLateCut = 20
     self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
@@ -232,6 +234,10 @@ class DesireHelper:
         self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
       except Exception:
         self.k9EdgeAvoidMode = 0
+      try:
+        self.k9AtcLeftAuto = self.params.get_int("K9AtcLeftAuto")
+      except Exception:
+        self.k9AtcLeftAuto = 0
       try:
         self.k9ExitHugMode = self.params.get_int("K9ExitHugMode")
         self.k9ForkLateCut = self.params.get_int("K9ForkLateCut")
@@ -721,7 +727,8 @@ class DesireHelper:
       atc_lane_change_requested and
       not driver_enabled and
       self.atc_type in ("fork left", "atc left") and
-      self._k9_noo_frames == 0   # K9 NOO(모드 2)가 예고 뒤 요청한 이동은 운전자 확인 없이 허용
+      self._k9_noo_frames == 0 and   # K9 NOO(모드 2)가 예고 뒤 요청한 이동은 운전자 확인 없이 허용
+      not self._k9_left_auto_ok(carstate)   # K9AtcLeftAuto: 왼쪽도 안전하면 깜빡이·핸들 없이 자동
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Re-evaluate the complete admission, not just the one-frame dashed edge.
@@ -1345,6 +1352,31 @@ class DesireHelper:
     if hit:
       self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
     return False
+
+  def _k9_left_auto_ok(self, carstate):
+    """K9AtcLeftAuto(0 끔 = 원래대로 운전자 확인, 1 켬): 좌회전·왼쪽 분기 차로 옮기기를 깜빡이·핸들 없이 자동으로 할 수 있는지.
+    중앙선을 넘지 않도록 막는 조건:
+      - 왼쪽 차선이 점선으로 1초 이상 보임(K9 카메라는 실선 1·점선 0만 구분, 색은 모름. 시내 중앙선은 실선)
+      - 레이더 전체 물체(liveTracks)가 최근 것이고, 왼쪽 0.5~9m·160m 안에 마주 오는 물체(지면 속도 -1m/s 미만)가 없음
+    옆 차·사각지대·차로 폭 등 나머지 확인은 원래 차선변경 조건이 그대로 한다."""
+    if getattr(self, "k9AtcLeftAuto", 0) <= 0:
+      self._k9_left_dash = 0
+      return False
+    try:
+      dashed = int(getattr(carstate, "leftLaneLine", 1)) % 10 == 0
+      self._k9_left_dash = min(self._k9_left_dash + 1, 1000) if dashed else 0
+      if self._k9_left_dash < int(1.0 / DT_MDL):
+        return False
+      lt = self.k9_live_tracks
+      if lt is None:
+        return False
+      for p in lt.points:
+        d, y, vg = float(p.dRel), float(p.yRel), float(p.vLead)
+        if 0.0 < d < 160.0 and 0.5 < y < 9.0 and vg < -1.0:
+          return False
+      return True
+    except Exception:
+      return False
 
   def _k9_exit_hug(self, carstate, modeldata, lateral_active, carrotMan):
     """K9 분기 앞 차로 안 미리 붙기. 곡률 보정값(1/m, 왼쪽 +). 모드 2가 아니면 0."""
