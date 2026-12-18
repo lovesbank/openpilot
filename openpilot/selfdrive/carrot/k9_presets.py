@@ -74,7 +74,34 @@ PRESETS = [
   (8, {
     "K9ExitEarly": 0,
   }),
+  # 9: 2026-12-18 18:40 진욱님 지시("학습 이 정도면 안 돼? 항목에 반영해봐"): 지금까지 로그 429구간을 다시 돌려 찾은
+  #    '커브가 속도를 정한 통과' 10건을 내 운전 배우기 자료에 미리 넣는다(차에 이미 같은 칸 자료가 있으면 건드리지 않음).
+  #    반경대별 5건이 차면 적용되므로 100~150m대는 1건, 150~250m대는 2건만 더 모이면 반영된다.
+  (9, {
+    "K9CurveLearnSeed": {"b0-60": [2.3], "b60-100": [1.05, 2.93], "b100-150": [0.99, 1.17, 1.24, 1.7], "b150-250": [1.12, 1.07, 0.79]},
+  }),
 ]
+
+
+def _seed_curve_learn(params, seed) -> bool:
+  """내 운전 배우기 자료에 로그에서 찾은 값을 합친다. 차에 이미 있는 칸은 그대로 둔다."""
+  import json
+  raw = params.get("K9CurveLearnData")
+  raw = raw.decode() if isinstance(raw, bytes) else (raw or "")
+  try:
+    data = json.loads(raw) if raw else {}
+  except Exception:
+    data = {}
+  if not isinstance(data, dict):
+    data = {}
+  added = False
+  for key, values in seed.items():
+    if not data.get(key):
+      data[key] = list(values)
+      added = True
+  if added:
+    params.put("K9CurveLearnData", json.dumps(data, separators=(",", ":")))
+  return added
 
 
 def apply_k9_presets(params) -> list:
@@ -90,6 +117,10 @@ def apply_k9_presets(params) -> list:
       continue
     for key, value in values.items():
       try:
+        if key == "K9CurveLearnSeed":
+          if params.check_key("K9CurveLearnData") and _seed_curve_learn(params, value):
+            changed.append((key, "", "seeded"))
+          continue
         if not params.check_key(key):
           continue
         if isinstance(value, bool):

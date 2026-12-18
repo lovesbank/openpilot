@@ -5,7 +5,8 @@
   (악셀을 밟았거나 속도 제어가 꺼져 있음)이고 브레이크는 거의 밟지 않은 경우. 한 커브에서 한 개의 값(최대 옆 방향 가속).
 - 쓰는 때(모드 2): 제한속도를 지키는 운전자는 완만한 커브에서 '커브 때문에'가 아니라 '제한속도 때문에' 느리게 지난다.
   그런 값으로 커브 속도를 낮추면 필요 이상 감속하므로 자료를 둘로 나눈다.
-  (가) 커브가 속도를 정한 통과(진입보다 8% 이상 줄였거나, 제한속도의 90% 아래로 지남) → 같은 반경대 5개 이상이면 그 중앙값 사용(낮추기·높이기 모두).
+  (가) 커브가 속도를 정한 통과(제한속도의 60% 이상으로 달리다 진입보다 8% 이상 줄임, 브레이크는 거의 안 밟음) → 같은 반경대 5개 이상이면 그 중앙값 사용.
+      낮추는 폭은 기존 설정의 15%까지만(속도로 약 8%), 높이는 쪽은 상한 2.15까지.
   (나) 그 밖의 통과(제한속도에 걸린 것)는 '이만큼은 편하다'는 하한 자료 → 전체 중앙값이 기존 설정보다 높을 때만 사용(높이기만).
   아무리 빨리 배워도 상한 2.15(실제 약 2.5m/s²), 하한 1.2. 자료가 모자란 반경대는 기존 설정(AutoCurveSpeedFactor) 그대로.
 - 곡률은 주행 모델이 본 값(커브 속도 계산과 같은 기준)이라 따로 환산하지 않는다.
@@ -50,6 +51,7 @@ class CurveLearner:
     self.v_in = 0.0
     self.v_min = 1e9
     self.n_limit = 0
+    self.limit = 0.0
     self.n_under = 0
 
   def load(self, data):
@@ -80,6 +82,7 @@ class CurveLearner:
         self.v_in = v_ego
       self.v_min = min(self.v_min, v_ego)
       if limit_kph and limit_kph > 0:
+        self.limit = float(limit_kph)
         self.n_limit += 1
         self.n_under += 1 if v_ego * 3.6 < 0.9 * limit_kph else 0
       self.n += 1
@@ -94,8 +97,12 @@ class CurveLearner:
       i = bin_index(1.0 / self.peak_k)
       if (i is not None and self.n_driver >= 0.7 * self.n and self.n_brake <= 0.1 * self.n and 0.3 <= self.peak_lat <= 4.0):
         self.samples[i] = (self.samples[i] + [self.peak_lat])[-KEEP:]
+        # 커브가 속도를 정한 통과: 진입보다 8% 이상 줄였고(브레이크는 거의 안 밟음), 제한속도의 60% 이상으로 달리던 중
+        # (정체·신호 대기처럼 커브와 상관없이 느린 경우는 뺀다. 제한속도를 모르면 시속 50 이상일 때만)
         slowed = self.v_in > 0 and self.v_min <= 0.92 * self.v_in
-        under = self.n_limit >= 0.7 * self.n and self.n_under >= 0.7 * self.n_limit
+        moving = (self.n_limit >= 0.7 * self.n and self.v_in * 3.6 >= 0.6 * self.limit) or (self.n_limit < 0.7 * self.n and self.v_in * 3.6 >= 50.0)
+        under = False
+        slowed = slowed and moving
         if slowed or under:
           self.bound[i] = (self.bound[i] + [self.peak_lat])[-KEEP:]
         self.dirty = learned = True
@@ -113,7 +120,9 @@ class CurveLearner:
       return None
     if len(self.bound[i]) >= MIN_SAMPLES:
       b = sorted(self.bound[i])
-      return min(BUDGET_HI, max(BUDGET_LO, b[len(b) // 2]))
+      # 배운 값으로 낮추는 폭은 기존 설정의 15%까지만(속도로는 약 8%). 진욱님 목표: 커브에서 과하게 줄이지 않기.
+      lo = max(BUDGET_LO, 0.85 * self.base) if self.base > 0.0 else BUDGET_LO
+      return min(BUDGET_HI, max(lo, b[len(b) // 2]))
     if len(self.samples[i]) >= MIN_SAMPLES and self.base > 0.0:
       a = sorted(self.samples[i])
       med = min(BUDGET_HI, a[len(a) // 2])

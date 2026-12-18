@@ -24,15 +24,25 @@ def test_legacy_data_never_lowers():
 def test_curve_bound_samples_apply_both_ways():
   l = CurveLearner(""); l.base = 1.58
   for _ in range(5):
-    assert _pass(l, 20.0, 16.0, 200, 80)     # 진입 72 → 58km/h로 줄임: 커브가 속도를 정함
+    assert _pass(l, 20.0, 16.0, 200, 80)     # 제한 80 도로에서 72 → 58km/h로 줄임: 커브가 속도를 정함
   assert len(l.bound[3]) == 5
   got = l.budget(1 / 200)
-  assert got is not None and abs(got - 20.0 * 20.0 / 200) < 0.05   # 그 커브에서 겪은 가장 큰 옆 방향 가속
+  assert got is not None and abs(got - 20.0 * 20.0 / 200) < 0.05   # 그 커브에서 겪은 가장 큰 옆 방향 가속(높이기)
   # 제한속도에 걸린 통과(제한 60, 시속 58 유지)는 낮추는 자료로 쓰지 않음
   m = CurveLearner(""); m.base = 1.58
   for _ in range(6):
     assert _pass(m, 16.1, 16.1, 300, 60)
   assert len(m.samples[4]) == 6 and len(m.bound[4]) == 0 and m.budget(1 / 300) is None
+  # 정체·신호 대기처럼 제한속도의 60% 아래에서 줄인 것은 커브 자료가 아님
+  q = CurveLearner(""); q.base = 1.58
+  for _ in range(6):
+    assert _pass(q, 10.0, 8.5, 300, 80)
+  assert len(q.bound[4]) == 0
+  # 낮추는 폭은 기존 설정의 15%까지만
+  r = CurveLearner(""); r.base = 1.58
+  for _ in range(5):
+    assert _pass(r, 15.0, 13.0, 300, 80)     # 옆 방향 가속 0.75
+  assert abs(r.budget(1 / 300) - 0.85 * 1.58) < 1e-6
   # 저장·읽기에 커브 통과 자료가 남는다
   n = CurveLearner(l.dump()); assert len(n.bound[3]) == 5
 

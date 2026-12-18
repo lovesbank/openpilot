@@ -9,6 +9,8 @@ class FakeParams:
   def put_int(self, k, v): self.s[k] = int(v)
   def get_bool(self, k): return bool(self.s.get(k, False))
   def put_bool(self, k, v): self.s[k] = bool(v)
+  def get(self, k): return self.s.get(k)
+  def put(self, k, v): self.s[k] = v
 
 
 def test_applies_once_and_keeps_later_manual_changes():
@@ -33,7 +35,7 @@ def test_preset_keys_exist_in_params_keys():
   root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
   txt = open(os.path.join(root, 'openpilot/common/params_keys.h')).read()
   assert '{"K9PresetVersion",' in txt
-  missing = [k for _, v in kp.PRESETS for k in v if f'{{"{k}",' not in txt]
+  missing = [k for _, v in kp.PRESETS for k in v if k != "K9CurveLearnSeed" and f'{{"{k}",' not in txt]
   assert missing in ([], ["K9LowSpeedTurnMin"])             # k9(기존 모델) 브랜치에는 저속 회전 항목이 없음
 
 
@@ -67,3 +69,20 @@ def test_preset_values_within_menu_range():
     for k, v in values.items():
       if k in items and not isinstance(v, bool) and "min" in items[k] and "max" in items[k]:
         assert items[k]["min"] <= v <= items[k]["max"], (k, v)
+
+
+def test_bundle_9_seeds_curve_learning_without_touching_existing_data():
+  import json
+  from openpilot.selfdrive.carrot.k9_curve_learn import CurveLearner
+  car = json.dumps({"100-150": [0.99, 1.17], "b150-250": [1.5]})
+  p = FakeParams({"K9PresetVersion": 8, "K9CurveLearnData": car})
+  changed = kp.apply_k9_presets(p)
+  data = json.loads(p.s["K9CurveLearnData"])
+  assert ("K9CurveLearnSeed", "", "seeded") in changed and p.s["K9PresetVersion"] == kp.PRESETS[-1][0]
+  assert data["100-150"] == [0.99, 1.17] and data["b150-250"] == [1.5]        # 차에 있던 자료는 그대로
+  assert data["b100-150"] == [0.99, 1.17, 1.24, 1.7] and data["b60-100"] == [1.05, 2.93]
+  learner = CurveLearner(p.s["K9CurveLearnData"]); learner.base = 1.58
+  assert learner.budget(1 / 120) is None                                      # 4건이라 아직 적용 안 됨
+  learner.bound[2].append(1.1)
+  assert abs(learner.budget(1 / 120) - 0.85 * 1.58) < 1e-6                    # 5건째부터 적용, 낮추는 폭은 15%까지
+  assert kp.apply_k9_presets(p) == []                                         # 두 번 넣지 않음
