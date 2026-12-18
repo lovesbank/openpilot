@@ -60,3 +60,9 @@
 - K9 카메라 차선 정보(`leftLaneLine`/`rightLaneLine`)는 0 점선·1 실선만 있고 색은 없다.
 - 시험은 모듈 안쪽만 본다. 차 제어로 이어지는 부분(부호·단위)은 실제 로그로 확인해야 한다.
 - 상세 기록: `K9_CHANGES.md`. 원본 당근 저장소의 작업 기록은 `AGENTS.md`(손대지 않음).
+
+## 7. 개발·분석 시스템 (2026-12-18, k9-devsys)
+- 전문 에이전트: `.claude/agents/` (k9-architect · k9-log-analyst · k9-dynamics · k9-developer · k9-reviewer · k9-optimizer · k9-validator · k9-integrator). 지시서의 14개 역할을 겹치는 것끼리 8개로 합침.
+- Hooks: `.claude/settings.json` + `tools/k9/hooks/` (위험 명령 차단, 커밋 전 비밀정보·로그 검사, push 전 check.sh, 수정 직후 문법 확인). git push·merge·rebase는 항상 진욱님 승인.
+- 로그 분석: `tools/k9lab/` (노트북 D:\K9_LogAnalysis\tools\k9lab 와 같은 코드, 저장소에서 쓰면 `K9_BASE=D:/K9_LogAnalysis`). 사용법 tools/k9lab/README.md.
+- 노트북 윈도우 설치·조사: tools/k9/WINDOWS_SETUP.md
