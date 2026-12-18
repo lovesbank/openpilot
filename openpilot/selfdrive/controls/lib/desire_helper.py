@@ -164,6 +164,8 @@ class DesireHelper:
     self.k9ExitEarly = 1        # 0 끔, 1 켬
     self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
     self._k9_exit_count = 0
+    self._k9_exit_far_count = 0
+    self._k9_exit_latch = 0
     self.k9_exit_open = False
     self.k9_exit_wait = False
     # K9 나들목 기억: 진출 차로가 열린 지점을 저장해 두고 다음에 그 지점에서 미리 진입 (0 끔, 1 기록만, 2 적용)
@@ -780,9 +782,23 @@ class DesireHelper:
           widened = edge_now >= 3.0 and edge_now - min(self._k9_exit_edge) >= 0.8 and len(self._k9_exit_edge) >= 10
           self._k9_exit_count = self._k9_exit_count + 1 if widened else 0
           self.k9_exit_open = self._k9_exit_count >= 3
+          # K9ExitEarly 2: 진출 차로가 열리는 중(도로 끝이 3초 전보다 0.6m 이상 넓어지고 2.6m 이상)이고
+          # 앞쪽 50~75m에서도 계속 넓게 보이면(2.8m 이상) 3.0m가 되기 전에 미리 인정. 로그 재생에서 약 10m(0.4초) 일찍 시작.
+          # 실선·옆 차·사각지대 확인은 원래대로 뒤에서 한다.
+          if self.k9ExitEarly >= 2 and not self.k9_exit_open:
+            opening = (edge_now >= 2.6 and edge_now - min(self._k9_exit_edge) >= 0.6 and len(self._k9_exit_edge) >= 10 and
+                       self._k9_exit_far_gap(modeldata, side.name == "right"))
+            self._k9_exit_far_count = self._k9_exit_far_count + 1 if opening else 0
+            if self._k9_exit_far_count >= 3:
+              self._k9_exit_latch = int(2.0 / DT_MDL)     # 한 번 확인되면 2초 유지(값이 한두 번 흔들려도 다시 기다리지 않게)
+            if self._k9_exit_latch > 0:
+              self._k9_exit_latch = self._k9_exit_latch - 1 if edge_now >= 2.5 else 0
+              self.k9_exit_open = self._k9_exit_latch > 0
         else:
           self._k9_exit_edge.clear()
           self._k9_exit_count = 0
+          self._k9_exit_far_count = 0
+          self._k9_exit_latch = 0
         # K9 나들목 기억: 기록만 한다. 차선변경 판단에는 쓰지 않는다(실선 넘기 금지, 도로교통법 제14조 제5항).
         self._k9_exit_memory(carrotMan, side, k9_dist)
         # 진출 차로가 아직 안 열렸는데(옆 차로 없음 + 도로 끝까지 3.2m 미만 = 갓길뿐) 갓길 쪽으로 차선변경을 시작하지 않게 대기.
@@ -1235,6 +1251,22 @@ class DesireHelper:
       noo.log = ""
       noo.notice = False
     return None
+
+  @staticmethod
+  def _k9_exit_far_gap(modeldata, right):
+    """앞쪽(약 50~75m)에서 내 차로 바깥 차선과 도로 끝 사이가 한 차로만큼(2.8m 이상) 넓게 보이는지. 자료가 이상하면 False."""
+    try:
+      edge = modeldata.roadEdges[1 if right else 0]
+      line = modeldata.laneLines[2 if right else 1]
+      prob = float(modeldata.laneLineProbs[2 if right else 1])
+      std = float(modeldata.roadEdgeStds[1 if right else 0])
+      if prob < 0.5 or std > 0.6 or len(edge.y) < 21 or len(line.y) < 21:
+        return False
+      sign = 1.0 if right else -1.0
+      far = sorted(sign * (float(edge.y[i]) - float(line.y[i])) for i in (16, 18, 20))[1]
+      return math.isfinite(far) and 2.8 <= far <= 6.0
+    except Exception:
+      return False
 
   def _k9_exit_memory(self, carrotMan, side, dist):
     """K9 나들목 기억(기록 전용). 진출 차로가 열려 실제로 들어간 지점을 GPS로 저장하고, 다음 통과 때 로그에 표시한다.

@@ -1296,7 +1296,9 @@ class CarrotMan:
         curvature = float(model.orientationRate.z[0]) / max(float(CS.vEgo), 1.0)
         long_active = bool(sm['carControl'].longActive) if sm.alive['carControl'] else False
         driver_speed = bool(CS.gasPressed) or not long_active
-        if self.k9_curve_learner.update(dt, float(CS.vEgo), curvature, driver_speed, bool(CS.brakePressed)):
+        limit_kph = float(getattr(self.carrot_serv, 'nRoadLimitSpeed', 0) or 0)
+        self.k9_curve_learner.base = 1.9 / min(3.0, max(0.5, float(self.autoCurveSpeedFactor)))   # curve_speed.TARGET_LAT_ACCEL과 같은 식
+        if self.k9_curve_learner.update(dt, float(CS.vEgo), curvature, driver_speed, bool(CS.brakePressed), limit_kph):
           self.params.put_nonblocking("K9CurveLearnData", self.k9_curve_learner.dump())
           print(f"[carrot_man] K9 curve learn: {self.k9_curve_learner.last}")
       return self.k9_curve_learner.budget if self.k9_curve_learn_mode >= 2 else None
