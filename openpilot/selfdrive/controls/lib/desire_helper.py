@@ -27,6 +27,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import clas
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
 from openpilot.selfdrive.carrot.k9_noo import NooObserver  # K9
 
@@ -157,6 +158,9 @@ class DesireHelper:
     # K9 길가·갓길 정차 차량 비켜가기 (차선 안에서만)
     self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
     self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
+    self.k9_hug = ExitHug()
+    self.k9ExitHugMode = 1
+    self.k9ForkLateCut = 20
     self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
     self.k9CenterPassMode = 0   # 중앙선 넘어 비켜가기: 0 끔, 1 판단만, 2 적용(K9EdgeAvoidMode 2와 함께)
     self.k9_live_tracks = None  # modeld가 넣어 줌
@@ -228,6 +232,12 @@ class DesireHelper:
         self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
       except Exception:
         self.k9EdgeAvoidMode = 0
+      try:
+        self.k9ExitHugMode = self.params.get_int("K9ExitHugMode")
+        self.k9ForkLateCut = self.params.get_int("K9ForkLateCut")
+      except Exception:
+        self.k9ExitHugMode = 0
+        self.k9ForkLateCut = 20
       try:
         self.k9CenterPassMode = self.params.get_int("K9CenterPassMode")
       except Exception:
@@ -1021,6 +1031,12 @@ class DesireHelper:
               if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = not earlier_exit and not oem_bsd
+                # K9: 분기점까지 남은 시간이 너무 짧으면(기본 2초) 차가 스스로 시작하지 않는다(무리한 진입 방지).
+                # 운전자가 핸들에 힘을 주면 이 조건과 상관없이 시작한다. K9ForkLateCut 0.1초 단위, 0이면 끔.
+                if can_start and self.k9ForkLateCut > 0 and self.atc_type in ("fork left", "fork right"):
+                  k9_left = getattr(carrotMan, "xDistToTurn", None)
+                  if k9_left is not None and float(k9_left) < max(25.0, float(carstate.vEgo) * self.k9ForkLateCut * 0.1):
+                    can_start = False
                 # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
                 if right_atc_lane_change and side.lane_line_info_raw != 0:
                   can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)
@@ -1171,6 +1187,16 @@ class DesireHelper:
         self.auto_turn_signal_lane_change = True
     # K9: 길가·갓길 정차 차량 비켜가기 (차선 안에서만, 곡률 보정값은 modeld가 적용)
     self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active, carrotMan)
+    # K9: 분기 앞 차로 안 미리 붙기. 길가 비켜가기가 움직이는 중이면 그쪽이 우선.
+    hug_dk = self._k9_exit_hug(carstate, modeldata, lateral_active, carrotMan)
+    if self.k9_edge_dk == 0.0 and abs(self.k9_edge.offset_cmd) < 0.02:
+      self.k9_edge_dk = hug_dk
+    else:
+      self.k9_hug.reset()
+    # 부호 바로잡기(2026-12-18): 두 모듈은 '왼쪽 +'로 계산하지만 openpilot의 action.desiredCurvature는 '오른쪽 +'다.
+    # 로그 000001fc-40으로 확인: action 곡률과 '차선이 오른쪽으로 휘는 정도' 상관 +0.95, 핸들각(왼쪽 +)과 -0.98.
+    # 이전까지는 부호가 반대로 더해졌다(길가 비켜가기는 어떤 로그에서도 작동한 적 없음).
+    self.k9_edge_dk = -self.k9_edge_dk
     # K9: 판단 결과를 modelV2.meta.desireLog 끝에 붙여 로그·알림에 쓴다.
     base_log = self.desireLog.split(" |K9")[0]
     k9_parts = []
@@ -1186,6 +1212,9 @@ class DesireHelper:
     if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
       self._k9_mem_log_frames -= 1
       k9_parts.append(f"K9XM:{self.k9_exit_mem.state}")
+    hug_log = self.k9_hug.log() if self.k9ExitHugMode > 0 else ""
+    if hug_log:
+      k9_parts.append(hug_log)
     edge_log = self.k9_edge.log() if self.k9EdgeAvoidMode > 0 else ""
     if edge_log:
       k9_parts.append(edge_log)
@@ -1316,6 +1345,28 @@ class DesireHelper:
     if hit:
       self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
     return False
+
+  def _k9_exit_hug(self, carstate, modeldata, lateral_active, carrotMan):
+    """K9 분기 앞 차로 안 미리 붙기. 곡률 보정값(1/m, 왼쪽 +). 모드 2가 아니면 0."""
+    hug = self.k9_hug
+    hug.mode = int(self.k9ExitHugMode)
+    if hug.mode <= 0:
+      hug.reset()
+      return 0.0
+    try:
+      side = 1 if self.atc_type == "fork right" else -1 if self.atc_type == "fork left" else 0
+      st = self.right if side > 0 else self.left
+      blind = bool(carstate.rightBlindspot if side > 0 else carstate.leftBlindspot)
+      allowed = (bool(lateral_active) and not carstate.steeringPressed and side != 0 and
+                 self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
+                 not blind and not st.side_object_detected and st.bsd_hold_counter == 0)
+      lines = modeldata.laneLines
+      return float(hug.update(DT_MDL, float(carstate.vEgo), side, float(getattr(carrotMan, "xDistToTurn", 0)), allowed,
+                              (list(lines[1].x), list(lines[1].y)), (list(lines[2].x), list(lines[2].y)),
+                              (float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))))
+    except Exception:
+      hug.reset()
+      return 0.0
 
   def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active, carrotMan=None):
     """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""

@@ -35,7 +35,7 @@ def test_preset_keys_exist_in_params_keys():
   root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
   txt = open(os.path.join(root, 'openpilot/common/params_keys.h')).read()
   assert '{"K9PresetVersion",' in txt
-  missing = [k for _, v in kp.PRESETS for k in v if k != "K9CurveLearnSeed" and f'{{"{k}",' not in txt]
+  missing = [k for _, v in kp.PRESETS for k in v if k not in ("K9CurveLearnSeed", "K9ExitMemSeed") and f'{{"{k}",' not in txt]
   assert missing in ([], ["K9LowSpeedTurnMin"])             # k9(기존 모델) 브랜치에는 저속 회전 항목이 없음
 
 
@@ -86,3 +86,14 @@ def test_bundle_9_seeds_curve_learning_without_touching_existing_data():
   learner.bound[2].append(1.1)
   assert abs(learner.budget(1 / 120) - 0.85 * 1.58) < 1e-6                    # 5건째부터 적용, 낮추는 폭은 15%까지
   assert kp.apply_k9_presets(p) == []                                         # 두 번 넣지 않음
+
+
+def test_bundle_10_seeds_exit_memory_and_keeps_car_entries():
+  import json
+  car = json.dumps([{"lat": 34.98753, "lon": 127.512558, "hdg": 101.0, "side": "R", "dist": 100.0, "n": 1}])
+  p = FakeParams({"K9PresetVersion": 9, "K9ExitMemData": car, "K9ExitHugMode": 1})
+  changed = kp.apply_k9_presets(p)
+  data = json.loads(p.s["K9ExitMemData"])
+  assert ("K9ExitHugMode", 1, 2) in changed and ("K9ExitMemSeed", "", "seeded") in changed
+  assert len(data) == 4 and data[0]["dist"] == 100.0                           # 차에 있던 곳은 그대로, 새 3곳만 추가
+  assert kp.apply_k9_presets(p) == []
