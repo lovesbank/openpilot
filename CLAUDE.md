@@ -3,6 +3,9 @@
 이 저장소(lovesbank/openpilot)의 `k9-1.0.0`·`k9` 브랜치는 진욱님 차 전용 CarrotPilot이다.
 클라우드(claude.ai)의 Claude와 노트북의 클로드 코드가 같이 작업한다. 이 파일과 `K9_CHANGES.md`가 둘 사이의 공통 기록이다.
 
+## 0. 최상위 지침서
+모든 K9 작업은 `tools/k9/K9_FULL_DEV_SYSTEM_SPEC.md`(통합 개발환경 전체 구축 지시서, 2026-12-18 진욱님)를 항상 따른다. 이 파일과 충돌하면 진욱님 최신 지시가 우선.
+
 ## 1. 차와 환경
 - 차: 기아 더 K9 2019, **CAN 방식(CAN-FD 아님)**. 장치: 콤마 3X. 판다 안전 코드(panda safety)는 손대지 않는다.
 - 브랜치
