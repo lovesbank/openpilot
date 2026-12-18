@@ -32,7 +32,7 @@ def test_skips_keys_missing_on_this_branch():
 
 
 def test_preset_keys_exist_in_params_keys():
-  import os, re
+  import os
   root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
   txt = open(os.path.join(root, 'openpilot/common/params_keys.h')).read()
   assert '{"K9PresetVersion",' in txt
