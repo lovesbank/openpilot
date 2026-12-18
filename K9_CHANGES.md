@@ -186,3 +186,4 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - SR·SAD 재분석(5개 설정 조합, 자동조향 약 150분): 실제 회전/목표 배율 SR 140에서 1.01~1.03, SR 129~133에서 0.95. 실제 늦음 0.18~0.27초 → SAD 0.20은 실측과 맞음. 같은 속도(시속 81~83) 완만한 우커브 안쪽 치우침 +26cm(n 7117) → +3cm(n 1586). 값은 그대로 둠(SAD 20·SR 133).
 - 묶음 7: K9ExitEarly 2, K9ExitMemMode 2, K9CurveLearnMode 2, K9LeadAvoidMode 2. 모두 로그 재생·단위 시험만 통과, 실차 검증 전.
 - 시험: test_k9_curve_learn.py(새로 3건), test_k9_exit_memory, test_k9_presets, test_atc_dashed_lane(142), test_desire_helper(12), test_lane_change_side_obstacles(11), 내비 관련 3묶음 통과.
+- 2026-12-18 18:10 묶음 8(진욱님 선택): K9ExitEarly 2 → 0. 분기 안내가 시작되면 진출 차로가 열리기 전부터 차선변경을 미리 요청하는 원본 동작으로 되돌림. 06:40 분기 재생에서는 644m 전에 요청. 새 모델(Scarab)이 넓은 갓길 쪽으로 움직이는지는 실차 미확인.
