@@ -17,6 +17,8 @@
 | table | 구간을 20Hz 시간표(parquet)로: 속도·가속·조향각·조향속도·손힘·곡률·횡가속·GPS·IMU → PlotJuggler·pandas·polars·duckdb로 바로 열림 |
 | anomaly | 이상 동작 자동 찾기(급조향·급감속·급가속·큰 횡가속·조향 모터 정지·자동조향 끊김) → CSV |
 | frame | 영상과 로그 시각 정확히 맞춰 한 장면 뽑기 (`--seg 구간 --t 52`) → jpg + 그때 상태 글 |
+| can | CAN 신호 해독(opendbc DBC): 메시지별 주기·누락 + 신호 시간표 (`--msgs MDPS12,SAS11`) |
+| plot | 그래프 그림(PlotJuggler 대신): `--seg 구간 --sig v_kph,steer_deg,hand --t0 44 --t1 60` → png |
 | optimize | Optuna 설정 후보 찾기 (`--space "K9ForkLateCut=10:40" --only 구간 --study 이름`) → PARAMETER_OPTIMIZATION/ (차에 자동 적용 안 함) |
 
 공통: `--only 구간이름조각,…` `--budget 초` `--redo`
@@ -28,3 +30,6 @@ openpilot 공식 LogReader·FrameReader(소스 사본 안 tools/lib) 동작 확�
 
 ## 지키는 것
 원본 로그(DRIVING_LOGS/ORIGINAL) 읽기만 · GPS·영상 결과는 노트북에만 · 최적화 결과는 '재생 기준 후보'(실차 검증 전 차에 넣지 않음)
+
+## 클라우드에서 쓰기
+`bash /home/claude/K9_Cloud/k9.sh sync|update|<명령>` (K9_BASE=/home/claude/K9_Cloud, 소스=저장소 k9-1.0.0)

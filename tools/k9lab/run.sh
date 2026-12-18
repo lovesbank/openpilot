@@ -4,6 +4,6 @@
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV="$HERE/../k9lab_env"
 case "$1" in
-  table|anomaly|frame|optimize) exec "$ENV/venv/bin/python" "$HERE/k9extra.py" "$@";;
+  table|anomaly|frame|optimize|can|plot) exec "$ENV/venv/bin/python" "$HERE/k9extra.py" "$@";;
   *) exec "$ENV/venv/bin/python" "$HERE/k9lab.py" "$@";;
 esac

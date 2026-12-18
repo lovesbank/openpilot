@@ -5,6 +5,10 @@
   anomaly  이상 동작 자동 찾기(급조향, 급감속·급가속, 큰 횡가속, 조향 모터 일시 정지, 주행 중 자동조향 끊김)
            → LOG_ANALYSIS/K9LAB/anomaly/anomalies_<날짜>.csv
   frame    영상과 로그 시각 맞춰 한 장면 뽑기(--seg 구간 --t 초) → LOG_ANALYSIS/K9LAB/frames/  (qcamera 영상 + 그때 차량 상태 글)
+  can      CAN 신호 해독(opendbc hyundai_kia_generic DBC): 메시지별 주기·누락, 고른 신호 시간표 (--msgs MDPS12,SAS11,…)
+           → LOG_ANALYSIS/K9LAB/can/<구간>.parquet + 주기 표
+  plot     그래프 그림(PlotJuggler 대신, 화면 없는 곳용): table 신호 여러 개를 시간축으로 (--seg 구간 --sig v_kph,steer_deg,hand --t0 --t1)
+           → LOG_ANALYSIS/K9LAB/plots/*.png
   optimize Optuna로 설정 후보 찾기(로그 재생 점수). --space "K9ForkLateCut=10:40,K9ExitEarly=0:2" --only 구간들 --study 이름
            → PARAMETER_OPTIMIZATION/optuna/<이름>.db (이어서 계속), 결과 CANDIDATES/<이름>_<날짜>.json. 차에 자동 적용 안 함.
 원본 로그는 읽기만 한다.
@@ -125,6 +129,69 @@ def cmd_frame(a):
   print(txt, f'영상프레임 {idx}'); print('저장:', base + '.jpg')
 
 
+CAN_DEF = 'MDPS12,SAS11,CLU11,WHL_SPD11,ESP12,TCS13,SCC11,SCC12,EMS12,LKAS11'
+
+
+def cmd_can(a):
+  import polars as pl
+  sys.path.insert(0, os.path.join(K.SRC, 'opendbc_repo'))
+  from opendbc.can.dbc import DBC
+  from opendbc.can.parser import get_raw_value
+  dbc = DBC('hyundai_kia_generic')
+  want = {dbc.name_to_msg[m].address: dbc.name_to_msg[m] for m in (a.msgs or CAN_DEF).split(',') if m in dbc.name_to_msg}
+  d = os.path.join(K.OUT, 'can'); os.makedirs(d, exist_ok=True)
+  for f in K.seg_files(a.only):
+    rows = {}; cnt = {}; st = None; t_first = {}; t_last = {}
+    for w, e in K.events(f):
+      if w != 'can': continue
+      t = e.logMonoTime * 1e-9
+      if st is None: st = t
+      for c in e.can:
+        key = (c.src, c.address); cnt[key] = cnt.get(key, 0) + 1
+        t_first.setdefault(key, t); t_last[key] = t
+        m = want.get(c.address)
+        if m is None or c.src != 0: continue
+        dat = bytes(c.dat); r = rows.setdefault(m.name, [])
+        rec = {'t': round(t - st, 3)}
+        for sn, sg in m.sigs.items():
+          v = get_raw_value(dat, sg)
+          if sg.is_signed: v -= ((v >> (sg.size - 1)) & 1) * (1 << sg.size)
+          rec[sn] = v * sg.factor + sg.offset
+        r.append(rec)
+    seg = K.seg_name(f)
+    for name, r in rows.items():
+      pl.DataFrame(r).write_parquet(os.path.join(d, f'{seg}__{name}.parquet'))
+    dur = max(1e-3, max(t_last.values()) - min(t_first.values())) if t_last else 1
+    print(f'{seg}: 해독한 메시지', ', '.join(f'{n} {len(r)}개' for n, r in rows.items()))
+    hz = sorted(((k, v / dur) for k, v in cnt.items() if k[1] in want), key=lambda x: x[0])
+    print('   주기(Hz):', ', '.join(f'{want[k[1]].name}@버스{k[0]} {h:.0f}' for k, h in hz))
+    miss = [m.name for ad, m in want.items() if (0, ad) not in cnt]
+    if miss: print('   버스0에 없음:', ', '.join(miss))
+  print('저장:', d)
+
+
+def cmd_plot(a):
+  import polars as pl, matplotlib
+  matplotlib.use('Agg'); import matplotlib.pyplot as plt
+  p = os.path.join(TAB, a.seg + '.parquet')
+  if not os.path.exists(p): return print('먼저 table --only', a.seg)
+  df = pl.read_parquet(p).filter((pl.col('t') >= a.t0) & (pl.col('t') <= a.t1))
+  sigs = (a.sig or 'v_kph,steer_deg,hand,k_des,k_act').split(',')
+  groups = [[s for s in sigs if s.startswith('k_')]] + [[s] for s in sigs if not s.startswith('k_')]
+  groups = [g for g in groups if g]
+  fig, axs = plt.subplots(len(groups), 1, figsize=(10, 1.8 * len(groups)), sharex=True, squeeze=False)
+  for ax, g in zip(axs[:, 0], groups):
+    for s in g: ax.plot(df['t'], df[s], label=s, lw=1)
+    act = df['lat_active'].to_list(); tt = df['t'].to_list()
+    for i in range(1, len(tt)):
+      if not act[i]: ax.axvspan(tt[i - 1], tt[i], color='0.85', lw=0)
+    ax.legend(loc='upper right', fontsize=7); ax.grid(alpha=.3)
+  axs[-1, 0].set_xlabel('seconds (gray = steering assist off)')
+  fig.suptitle(f'{a.seg}  {a.t0:.0f}-{a.t1:.0f}s', fontsize=9); fig.tight_layout()
+  d = os.path.join(K.OUT, 'plots'); os.makedirs(d, exist_ok=True)
+  out = os.path.join(d, f'{a.seg}_{a.t0:.0f}-{a.t1:.0f}.png'); fig.savefig(out, dpi=110); print('저장:', out)
+
+
 def cmd_optimize(a):
   import optuna
   space = {}
@@ -178,12 +245,13 @@ def cmd_optimize(a):
 
 def main():
   ap = argparse.ArgumentParser()
-  ap.add_argument('cmd', choices=['table', 'anomaly', 'frame', 'optimize'])
+  ap.add_argument('cmd', choices=['table', 'anomaly', 'frame', 'optimize', 'can', 'plot'])
   ap.add_argument('--only'); ap.add_argument('--budget', type=float, default=150); ap.add_argument('--redo', action='store_true')
   ap.add_argument('--seg'); ap.add_argument('--t', type=float, default=0)
   ap.add_argument('--space'); ap.add_argument('--study', default='k9'); ap.add_argument('--trials', type=int, default=50)
+  ap.add_argument('--msgs'); ap.add_argument('--sig'); ap.add_argument('--t0', type=float, default=0); ap.add_argument('--t1', type=float, default=60)
   a = ap.parse_args()
-  dict(table=cmd_table, anomaly=cmd_anomaly, frame=cmd_frame, optimize=cmd_optimize)[a.cmd](a)
+  dict(table=cmd_table, anomaly=cmd_anomaly, frame=cmd_frame, optimize=cmd_optimize, can=cmd_can, plot=cmd_plot)[a.cmd](a)
 
 
 if __name__ == '__main__':
