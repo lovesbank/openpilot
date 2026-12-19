@@ -17,7 +17,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import TeslaTurnJour
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
-  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX,
+  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, LANE_WIDTH_KR,
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT,
   DESIRES, TURN_DESIRES
 )
@@ -43,6 +43,12 @@ EARLIER_EXIT_ROUTE_WINDOW_M = 250.0  # route exit stub may sit this far from the
 EARLIER_EXIT_MIN_GAP_M = 100.0
 EARLIER_EXIT_MARGIN_M = 30.0
 EARLIER_EXIT_TAPER_SEARCH_M = 450.0
+
+# K9(ryujmin97 포크 fe1f69b, 339차): 회전 완료 판정 — 회전 쪽 핸들각이 ENTER를 넘었다가 EXIT 아래로 돌아오면 그 회전은 끝
+TURN_DONE_ENTER_ANGLE = 45.0  # deg
+TURN_DONE_EXIT_ANGLE = 20.0   # deg
+TURN_DONE_MIN_SPEED = 2.0     # m/s
+
 
 class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
@@ -86,6 +92,10 @@ class DesireHelper:
     self.turn_desire_state = False
     self.desire_disable_count = 0
     self.turn_disable_count = 0
+    self.turn_blinker = BLINKER_NONE  # K9: turn desire를 낸 깜빡이 방향
+    self.turn_angle_reached = False
+    self.turn_done = False
+    self.turn_done_dist = 0.0
 
     # per-side states
     self.left = SideState("left")
@@ -99,6 +109,7 @@ class DesireHelper:
     self.carrot_cmd_index_last = 0
     self.atc_type = ""
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
+    self.atc_done_type = ""  # K9(kan-sky 7c08df2): 맨 끝 차로까지 옮긴 ATC 지시 — 지시가 바뀔 때까지 재시도 안 함
     self.atc_lane_change = False
     self.atc_unverified_lamp = BLINKER_NONE
 
@@ -424,6 +435,10 @@ class DesireHelper:
     atc_type = carrotMan.atcType
     atc_blinker_state = BLINKER_NONE
 
+    # K9: 끝난 ATC 지시는 다른 지시로 바뀌면 해제("fork right" ↔ "fork right prepare"는 같은 지시)
+    if self.atc_done_type and atc_type.replace(" prepare", "") != self.atc_done_type:
+      self.atc_done_type = ""
+
     # 유지 카운트는 DesireHelper에서 관리
     if self.tesla_auto_signals and self._auto_app_direction:
       atc_blinker_state = self._auto_app_direction
@@ -444,7 +459,9 @@ class DesireHelper:
         self.atc_active = 1
         self.blinker_ignore = False
     elif atc_type in ("fork left", "fork right", "atc left", "atc right"):
-      if self.atc_active != 2:
+      if atc_type == self.atc_done_type:
+        self.atc_active = 0
+      elif self.atc_active != 2:
         atc_blinker_state = BLINKER_LEFT if atc_type in ("fork left", "atc left") else BLINKER_RIGHT
         self.atc_active = 1
     else:
@@ -560,12 +577,44 @@ class DesireHelper:
     self.lane_change_available_left = self.left.lane_change_available
     self.lane_change_available_right = self.right.lane_change_available
 
+  def _update_turn_done(self, carstate, blinker_state, carrotMan=None):
+    # K9: 조향 일시중단으로 상태가 초기화돼도 유지해야 하므로 FSM과 따로 본다
+    # 같은 쪽으로 바로 이어지는 다음 회전(내비 남은 거리가 30m 넘게 다시 늘어남)이면 '끝남'을 풀어 다음 회전은 그대로 함
+    dist = float(getattr(carrotMan, 'xDistToTurn', 0) or 0) if carrotMan is not None else 0.0
+    if self.turn_done and dist > self.turn_done_dist + 30.0:
+      self.turn_angle_reached = False
+      self.turn_done = False
+    self.turn_done_dist = dist
+    if blinker_state != self.turn_blinker:
+      self.turn_blinker = BLINKER_NONE
+      self.turn_angle_reached = False
+      self.turn_done = False
+    if self.turn_blinker == BLINKER_NONE:
+      return
+    raw = float(getattr(carstate, 'steeringAngleDeg', 0.0))
+    angle = raw if self.turn_blinker == BLINKER_LEFT else -raw
+    if angle > TURN_DONE_ENTER_ANGLE:
+      self.turn_angle_reached = True
+    elif self.turn_angle_reached and angle < TURN_DONE_EXIT_ANGLE and float(getattr(carstate, 'vEgo', 0.0)) > TURN_DONE_MIN_SPEED:
+      self.turn_done = True
+
+  def _finish_atc_lane_change(self):
+    # K9: ATC 차선변경 뒤 그쪽에 더 갈 차로가 없으면 같은 지시로 다시 시도하지 않고 끝냄
+    # (내비는 분기점을 지날 때까지 같은 지시를 계속 보냄)
+    self.atc_done_type = self.atc_type.replace(" prepare", "")
+    self.lane_change_state = LaneChangeState.off
+    self.lane_change_direction = LaneChangeDirection.none
+    self.next_lane_change = False
+
   def _get_selected_side(self, blinker_state: int) -> SideState:
     return self.left if blinker_state == BLINKER_LEFT else self.right
 
   @staticmethod
   def _is_last_lane(side: SideState) -> bool:
-    return side.lane_exist_count.counter <= 0 and not side.lane_change_available_geom
+    # K9(kan-sky d5e9b02): 옆 차선선이 없고 도로 끝까지가 한 차로 폭이 안 되면 갓길로 보고 맨 끝 차로로 친다
+    # (폭 2.5m 정도 넓은 갓길이 '옮길 수 있음'으로 잡혀 분기 준비 내내 맨 끝 차로가 아닌 것으로 되는 것 방지)
+    return side.lane_exist_count.counter <= 0 and \
+           (not side.lane_change_available_geom or side.dist_to_edge < LANE_WIDTH_KR)
 
   # ─────────────────────────────────────────────
   # main update
@@ -716,6 +765,7 @@ class DesireHelper:
 
     desire_enabled = driver_enabled or atc_enabled
     blinker_state = driver_st if driver_enabled else atc_st
+    self._update_turn_done(carstate, blinker_state, carrotMan)
 
     # 선택된 side (FSM은 이 side만 참고)
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None
@@ -928,12 +978,14 @@ class DesireHelper:
       # ─ TURN mode ─
       if desire_enabled and self.maneuver_type == "turn" and self.enable_turn_desires:
         self.lane_change_state = LaneChangeState.off
-        if self.turn_disable_count > 0:
+        # K9: 회전 완료 막기는 운전자 깜빡이 회전에만(ATC 회전은 내비가 다음 회전을 정함 — 같은 쪽 연속 회전 보호)
+        if self.turn_disable_count > 0 or (self.turn_done and driver_enabled):
           self.turn_direction = TurnDirection.none
           self.lane_change_direction = LaneChangeDirection.none
         else:
           self.turn_direction = TurnDirection.turnLeft if blinker_state == BLINKER_LEFT else TurnDirection.turnRight
           self.lane_change_direction = self.turn_direction
+          self.turn_blinker = blinker_state
 
       # ─ Lane change FSM ─
       else:

@@ -5537,6 +5537,7 @@
       "default": 0,
       "unit": 1
     },
+    {"group": "조향일반", "name": "K9NoOutwardCorr", "title": "K9 큰 옆가속 중 바깥 보정 끄기(1)", "descr": "0:원래대로\n1:로터리·루프 램프처럼 옆가속이 3m/s²를 넘거나 목표 곡률이 한계로 잘린 동안, 차가 목표보다 더 돌고 있으면 바깥으로 미는 보정을 하지 않음(언더스티어 방지). kan-sky 포크에서 가져옴", "egroup": "LAT", "etitle": "K9 no outward correction at high lat accel(1)", "edescr": "1: while lateral accel exceeds 3 m/s2 or curvature is limited, do not push outward when the car already turns more than the target", "cgroup": "转向", "ctitle": "K9 no outward correction(1)", "cdescr": "0 original, 1 on", "min": 0, "max": 1, "default": 1, "unit": 1},
     {
       "group": "조향일반",
       "name": "K9CenterPassMode",

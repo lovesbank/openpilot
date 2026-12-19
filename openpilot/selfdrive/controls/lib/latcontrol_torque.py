@@ -31,6 +31,7 @@ LOW_SPEED_Y = [15, 13, 10, 5]
 LOW_SPEED_Y_NN = [12, 3, 1, 0]
 
 LAT_PLAN_MIN_IDX = 5
+K9_NO_OUTWARD_LAT_ACCEL = 3.0  # m/s^2 (K9NoOutwardCorr)
 
 def get_predicted_lateral_jerk(lat_accels, t_diffs):
   # compute finite difference between subsequent model_data.acceleration.y values
@@ -79,6 +80,7 @@ class LatControlTorque(LatControl):
     self.frame = 0
     self.params = Params()
     self.lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
+    self.k9_no_outward = self.params.get_int("K9NoOutwardCorr") > 0
     self.latAccelFactor_default = self.torque_params.latAccelFactor
     self.latAccelOffset_default = self.torque_params.latAccelOffset
     self.friction_default = self.torque_params.friction
@@ -142,6 +144,7 @@ class LatControlTorque(LatControl):
   def update(self, active, CS, VM, params, steer_limited_by_controls, desired_curvature, CC, curvature_limited, model_data=None):
     self.frame += 1
     if self.frame % 10 == 0:
+      self.k9_no_outward = self.params.get_int("K9NoOutwardCorr") > 0
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
         self.torque_params.latAccelFactor = self.params.get_float("LateralTorqueAccelFactor")*0.001
@@ -285,6 +288,11 @@ class LatControlTorque(LatControl):
                                             friction_input, lateral_accel_deadzone, friction_compensation=True,
                                             gravity_adjusted=True)
 
+      # K9(kan-sky 포크 9189954): 목표 곡률이 옆가속 한계로 잘렸거나 큰 옆가속(3m/s² 넘음, 로터리·루프 램프) 중에
+      # 차가 같은 방향으로 목표보다 더 돌고 있으면 바깥으로 미는 보정은 하지 않음(도로 따라 돌던 차가 밀려 언더스티어 방지)
+      if self.k9_no_outward and (curvature_limited or abs(actual_lateral_accel) > K9_NO_OUTWARD_LAT_ACCEL) and \
+         desired_lateral_accel * actual_lateral_accel > 0 and abs(actual_lateral_accel) > abs(desired_lateral_accel):
+        pid_log.error = 0.0
       freeze_integrator = steer_limited_by_controls or CS.steeringPressed or CS.vEgo < 5
       output_torque = self.pid.update(pid_log.error,
                                       feedforward=ff,
