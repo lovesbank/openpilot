@@ -67,12 +67,12 @@ class EdgeConfig:
   center_mode: bool = False
   center_v_min: float = 0.0       # 물체 뒤에 멈춘 상태에서도 시작(천천히 출발하며 비켜감)
   center_rate: float = 1.0         # 중앙선 쪽으로 옮기는 속도 m/s(정지 차량 6m 뒤에서 출발해도 닿기 전에 비키게)
-  center_v_max: float = 30 * KPH
+  center_v_max: float = 60 * KPH   # 12-19 진욱님: 시속 60 이하에서 작동(전 30)
   center_cross_max: float = 3.3  # 왼쪽 선을 넘는 최대 폭. 12-19 진욱님: 안전하면 중앙선을 완전히 넘어도 됨(1.2 → 3.3, 차 전체가 반대 차로로)
   center_clear_s: float = 1.0    # 마주 오는 차 없음이 이만큼 이어져야 시작
   onc_v: float = 70 * KPH        # 마주 오는 차 속도 가정(일반도로)
   onc_range: float = 160.0       # 레이더로 확인할 수 있다고 보는 거리(K9 로그: 마주 오는 차 150~180m에서 잡힘)
-  center_pass_v: float = 12 * KPH  # 중앙선 넘어 지나가는 속도(carrot_serv가 이 속도로 제한)
+  center_pass_v: float = 30 * KPH  # 중앙선 넘어 지나가는 속도(carrot_serv가 이 속도로 제한). 12-19 진욱님: 시속 30(전 12)
   onc_y_min: float = 0.5         # 왼쪽(모델 좌표 음수) 이 거리부터
   onc_y_max: float = 9.0
   onc_buffer_s: float = 3.0      # 마주 오는 차가 있어도, 내가 넘어갔다 돌아오는 시간 + 이 여유보다 만나는 시간이 길면 넘어감

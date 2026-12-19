@@ -2274,9 +2274,15 @@ class CarrotServ:
           print(f"[carrot_serv] K9 stop: {self._k9_stop.state} dist={self._k9_stop.dist:.0f} need={self._k9_stop.need:.1f} cap={_cap} v={v_ego_kph:.0f}")
         _dl = _md.meta.desireLog
         if " |K9EV:center:" in _dl and self.k9StopObstacleMode >= 1:
-          _cap = 12.0 if _cap is not None else None   # 중앙선 넘어 비켜가는 중: 멈추지 않고 시속 12로 천천히 지나감
+          _cap = 30.0 if _cap is not None else None   # 중앙선 넘어 비켜가는 중: 멈추지 않고 시속 30으로 지나감(12-19 진욱님, 전 12)
         elif " |K9EV:centermove:" in _dl and self.k9StopObstacleMode >= 1:
-          _cap = 5.0 if _cap is not None else None    # 중앙선 쪽으로 옮기는 중: 시속 5로 아주 천천히
+          # 중앙선 쪽으로 옮기는 중: 물체까지 거리에 따라(25m 넘게 남으면 30, 10~25m 15, 더 가까우면 5) — 옆으로 다 옮기기 전에 닿지 않게
+          try:
+            _ox = float(_dl.split(" |K9EV:centermove:", 1)[1].split("m/", 1)[0][1:])
+          except Exception:
+            _ox = 0.0
+          _mv = 30.0 if _ox > 25.0 else (15.0 if _ox > 10.0 else 5.0)
+          _cap = _mv if _cap is not None else None
         if _cap is not None and self.k9StopObstacleMode >= 2:
           k9_stop_speed = _cap
     except Exception:

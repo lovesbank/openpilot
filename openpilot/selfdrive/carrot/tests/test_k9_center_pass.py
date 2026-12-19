@@ -31,7 +31,7 @@ def test_center_pass_needs_clear_oncoming_lane():
   step(e, 3, onc=((100.0, -3.5, -15.0),), x0=12.0)                                                    # 옆에 닿기 전 발견: 거둠
   assert e.state == 'centerwait' and not e.target.center_go
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
-  assert all(s not in ('center', 'centermove') for s in step(e, 40, v=12.0, x0=60.0))             # 시속 43: 시작 안 함
+  assert all(s not in ('center', 'centermove') for s in step(e, 40, v=19.5, x0=60.0))             # 시속 70: 시작 안 함(상한 60)
 
 
 def test_center_pass_with_far_oncoming_when_time_is_enough():
@@ -49,3 +49,16 @@ def test_center_pass_can_cross_fully_when_object_blocks_most_of_lane():
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
   st = step(e, 30, obj_y=0.2)
   assert st[-1] in ('center', 'centermove') and e.target.offset < -2.0
+
+
+def test_center_pass_works_at_50kph():
+  # 12-19 진욱님: 시속 60 이하에서 작동. 시속 50, 물체 45m 앞, 마주 오는 차 없음 → 넘어가기 시작
+  e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
+  st = step(e, 30, v=13.9, x0=45.0)
+  assert st[-1] in ('center', 'centermove')
+
+
+def test_centermove_speed_cap_parse():
+  dl = "L:x |K9EV:centermove:R18m/+1.3:off-1.20:dk-0.50 |K9NOO:x"
+  ox = float(dl.split(" |K9EV:centermove:", 1)[1].split("m/", 1)[0][1:])
+  assert ox == 18.0
