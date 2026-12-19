@@ -229,6 +229,11 @@ class Controls:
         new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
     else:
       target_curvature = model_v2.action.desiredCurvature
+      # K9(ad2das 포크): 차선 중앙 학습 보정 곡률을 더함. 꺼짐이거나 0.3초 넘게 오래된 값이면 정확히 0
+      blend_fresh = self.sm.seen['lateralPlan'] and (self.sm.frame - self.sm.recv_frame['lateralPlan']) * DT_CTRL < 0.3
+      blend_curvature = float(lat_plan.laneCenterBlendCurvature) if blend_fresh else 0.0
+      if math.isfinite(blend_curvature):
+        target_curvature = target_curvature + blend_curvature
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
       new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
 

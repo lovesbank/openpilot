@@ -1392,6 +1392,15 @@ struct LateralPlan @0xe1e9318e2ae8b51e {
   position @35 :XYZTData;
   distances @36 :List(Float32);
 
+  # K9(ad2das 포크): 차선 중앙 학습 보정
+  laneCenterBlendCurvature @37 :Float32;
+  laneCenterBlendOffset @38 :Float32;
+  laneCenterBlendWeight @39 :Float32;
+  laneCenterBlendGates @40 :UInt16;
+  laneCenterBlendAvoidDev @41 :Float32;
+  laneRecenterCurvature @42 :Float32;
+  laneRecenterActive @43 :Bool;
+  laneCenterBlendEnabled @44 :Bool;
   struct SolverState {
     x @0 :List(List(Float32));
     u @1 :List(Float32);

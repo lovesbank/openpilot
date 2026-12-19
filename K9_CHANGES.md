@@ -266,3 +266,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 처리 지연 뒤 박자 다시 맞추기(kan-sky 71dfa25, common/realtime.py): 한 박자 넘게 밀리면 밀린 계산을 몰아서 돌리지 않음
 - 검증: check.sh 통과, 관련 시험 32파일 새 실패 0(전후 66=66, 나머지는 이 환경에 없는 화면 부품 때문), 새 시험 test_k9_forkports2 5개. 이 세 가지는 로그 재생 도구 범위 밖 → 실차 로그로 확인
 - 되돌리기: 이 커밋 이전(fc3b90400)
+
+## 2026-12-19 차선 중앙 학습 보정 (ad2das 포크 LaneCenterBlend·LaneRecenterAssist, 진욱님 "일단 넣어보자")
+- lane_center_blend.py(ad2das be3a689 그대로) + 시험 2개, lateral_planner에 학습·발행, controlsd 레인리스 곡률에 더함(0.3초 넘게 오래된 값·꺼짐이면 정확히 0), log.capnp LateralPlan @37~@44
+- 설정: LaneCenterBlend(차선 중앙 학습 보정, 묶음 13으로 1), LaneRecenterAssist(빠른 복귀, 기본 1), LaneCenterBlendMap(학습표, 30초마다 저장)
+- 넣지 않음: 커브 혼합(curve-lane hybrid, 작성자가 11-27부터 꺼 둠), S자 커브 그림자 기록
+- 로그 시험(000001fa·fc, 레인리스 시속 40 이상 자동조향 96,810프레임, 열린 고리라 실제보다 크게 나옴): 직선은 거의 중앙(학습 +0.007m), 완만한 커브(곡률 ±0.002)에서 0.30m(상한)까지 배움 = 커브 안쪽 붙기 보정. 보정 옆가속 평균 0.086·최대 0.15m/s²(상한 0.25), 빠른 복귀 최대 0.27
+- 되돌리기: 설정 LaneCenterBlend 0(학습 보정 끔), LaneRecenterAssist 0 / 코드는 c13e722f4

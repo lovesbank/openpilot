@@ -1,4 +1,5 @@
 import time
+import math
 import numpy as np
 from opendbc.car.lateral_geometry import LateralGeometry
 from openpilot.common.realtime import DT_MDL
@@ -14,6 +15,7 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_planner_2 import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_model_speed import LaneModelSpeedGuard
+from openpilot.selfdrive.controls.lib.lane_center_blend import LaneCenterBlend, dump_table, load_table  # K9: ad2das 포크
 from collections import deque
 
 TRAJECTORY_SIZE = 33
@@ -76,6 +78,12 @@ class LateralPlanner:
     self.reset_mpc(np.zeros(4))
     self.curve_speed = 0
     self.lane_model_speed_guard = LaneModelSpeedGuard(recovery_frames=int(1 / DT_MDL))
+    # K9(ad2das 포크): 차선 중앙 학습 보정(LaneCenterBlend) + 빠른 복귀(LaneRecenterAssist). 레인리스 주행에서만 작동
+    self.lane_center_blend_enabled = self.params.get_int("LaneCenterBlend") > 0
+    self.lane_center_blend = LaneCenterBlend(load_table(self.params.get("LaneCenterBlendMap")))
+    self.lane_center_blend_saved = dump_table(self.lane_center_blend.table)
+    self.lane_center_blend_save_frame = 0
+    self.lane_recenter_assist_enabled = self.params.get_int("LaneRecenterAssist") > 0
     self.laneless_only = True
 
   def reset_mpc(self, x0=None):
@@ -94,6 +102,11 @@ class LateralPlanner:
       self.readParams = 10
       self.useLaneLineSpeedApply = sm['carState'].useLaneLineSpeed
       self.pathOffset = float(self.params.get_int("PathOffset")) * 0.01
+      blend_enabled = self.params.get_int("LaneCenterBlend") > 0
+      if blend_enabled and not self.lane_center_blend_enabled:
+        self.lane_center_blend.reset()
+      self.lane_center_blend_enabled = blend_enabled
+      self.lane_recenter_assist_enabled = self.params.get_int("LaneRecenterAssist") > 0
       self.lateralPathCost = self.params.get_float("LatMpcPathCost") * 0.01
       self.lateralMotionCost = self.params.get_float("LatMpcMotionCost") * 0.01
       LATERAL_ACCEL_COST = self.params.get_float("LatMpcAccelCost") * 0.01
@@ -152,6 +165,8 @@ class LateralPlanner:
     self.LP.lane_width_left = md.meta.laneWidthLeft
     self.LP.lane_width_right = md.meta.laneWidthRight
     self.LP.curvature = measured_curvature
+    model_path_x = self.path_xyz[:, 0].copy()
+    model_path_y = self.path_xyz[:, 1].copy()
     self.path_xyz, self.lanelines_active = self.LP.get_d_path(sm['carState'], v_ego_car, self.t_idxs, self.path_xyz, self.curve_speed)
 
     if self.lanelines_active:
@@ -162,6 +177,27 @@ class LateralPlanner:
         align_first_yaw=None #md.orientation.z[0]  # 초기 정렬
       )
       
+    # K9(ad2das 포크): 차선 중앙 학습 보정. 차선변경·ATC 중엔 빠지고 학습도 멈춤. 30초마다 학습표 저장
+    try:
+      lane_change_active = (md.meta.desire != log.Desire.none or bool(carrot.atc_active) or
+                            md.meta.laneChangeState != log.LaneChangeState.off)
+      lat_active = bool(sm['carControl'].latActive) if sm.seen.get('carControl', False) else False
+      rec_enabled = self.lane_recenter_assist_enabled and not self.lanelines_active and not self.useLaneLineMode
+      self.lane_center_blend.update(self.lane_center_blend_enabled, self.lanelines_active, v_ego_car,
+                                    self.LP.l_prob, self.LP.r_prob, self.LP.ll_x, self.LP.lll_y, self.LP.rll_y,
+                                    self.t_idxs, model_path_x, model_path_y,
+                                    lane_change_active, sm['carState'].steeringPressed,
+                                    recenter_enabled=rec_enabled, lat_active=lat_active)
+      self.lane_center_blend_save_frame += 1
+      if self.lane_center_blend_save_frame >= int(30.0 / DT_MDL):
+        self.lane_center_blend_save_frame = 0
+        table_text = dump_table(self.lane_center_blend.table)
+        if self.lane_center_blend_enabled and table_text != self.lane_center_blend_saved:
+          self.params.put_nonblocking("LaneCenterBlendMap", table_text)
+          self.lane_center_blend_saved = table_text
+    except Exception:
+      self.lane_center_blend.reset()   # 보정에 문제가 생기면 0으로(원래 주행 그대로)
+
     self.latDebugText = self.LP.debugText
     #self.lanelines_active = True if self.LP.d_prob > 0.3 and self.LP.lanefull_mode else False
 
@@ -234,6 +270,19 @@ class LateralPlanner:
 
     v_div2 = max(self.v_ego, 6.0)
     lateralPlan.curvatureRates = [float(x.item() / v_div2) for x in self.lat_mpc.u_sol[0:CONTROL_N - 1]] + [0.0]
+
+    # K9(ad2das 포크): 차선 중앙 보정 곡률(controlsd 레인리스에서 더함). 꺼짐·문제 시 정확히 0
+    rec_enabled = self.lane_recenter_assist_enabled and not self.lanelines_active and not self.useLaneLineMode
+    recenter_curvature = float(self.lane_center_blend.recenter_curvature) if rec_enabled else 0.0
+    blend_curvature = float(self.lane_center_blend.curvature) + recenter_curvature
+    lateralPlan.laneCenterBlendCurvature = blend_curvature if math.isfinite(blend_curvature) else 0.0
+    lateralPlan.laneCenterBlendOffset = float(self.lane_center_blend.offset)
+    lateralPlan.laneCenterBlendWeight = float(self.lane_center_blend.w)
+    lateralPlan.laneCenterBlendGates = int(self.lane_center_blend.gates)
+    lateralPlan.laneCenterBlendAvoidDev = float(self.lane_center_blend.r_dev)
+    lateralPlan.laneRecenterCurvature = recenter_curvature
+    lateralPlan.laneRecenterActive = bool(rec_enabled and self.lane_center_blend.recenter_active)
+    lateralPlan.laneCenterBlendEnabled = bool(self.lane_center_blend_enabled)
 
     lateralPlan.mpcSolutionValid = bool(plan_solution_valid)
     lateralPlan.solverExecutionTime = self.lat_mpc.solve_time
