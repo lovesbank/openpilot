@@ -1505,7 +1505,8 @@ class DesireHelper:
       x = EdgeInput(dt=DT_MDL, v_ego=v_ego, lat_active=bool(lateral_active),
                     lane_change_active=self.lane_change_state != LaneChangeState.off,
                     driver_steering=bool(carstate.steeringPressed), leads=leads, radar=radar,
-                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc)
+                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc,
+                    path=(list(modeldata.position.x), list(modeldata.position.y)) if len(modeldata.position.x) else None)
       dk = edge.update(x)
       if edge.target is not None and edge.target.center and self.k9CenterPassMode < 2:
         dk = 0.0                     # 판단만(모드 1): 중앙선 쪽으로는 움직이지 않음

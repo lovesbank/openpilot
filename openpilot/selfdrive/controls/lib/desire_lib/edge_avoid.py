@@ -75,6 +75,8 @@ class EdgeConfig:
   center_pass_v: float = 30 * KPH  # 중앙선 넘어 지나가는 속도(carrot_serv가 이 속도로 제한). 12-19 진욱님: 시속 30(전 12)
   onc_y_min: float = 0.5         # 왼쪽(모델 좌표 음수) 이 거리부터
   onc_y_max: float = 9.0
+  model_boost: float = 0.3      # 12-19 진욱님: 모델이 스스로 비켜 가면 K9이 이만큼 더 보태 비킴
+  model_follow_min: float = 0.15  # 모델 경로가 물체 반대쪽으로 이만큼 넘게 치우쳐 있으면 '모델이 비키는 중'
   onc_buffer_s: float = 3.0      # 마주 오는 차가 있어도, 내가 넘어갔다 돌아오는 시간 + 이 여유보다 만나는 시간이 길면 넘어감
 
 
@@ -92,6 +94,7 @@ class EdgeInput:
   lane_probs: tuple    # (왼쪽 선 확률, 오른쪽 선 확률)
   center_road_ok: bool = False   # 호출 쪽 판단: 일반도로(고속도로 아님), 왼쪽에 같은 방향 차로 없음
   oncoming: tuple = ()           # [(dRel, y_model, v_ground)] 레이더 전체 물체(마주 오는 차 확인용)
+  path: tuple = None             # (xs, ys) 주행 모델이 그린 경로(오른쪽 +). 모델이 스스로 비키는지 보는 용도
 
 
 def line_at(line, x):
@@ -134,6 +137,7 @@ class EdgeAvoider:
     self.onc_clear_t = 0.0
     self.onc_near = None
     self.onc_ok = False
+    self.model_off = None
 
   def margins(self, v_ego):
     """속도에 따른 (원하는 옆 간격, 최소 옆 간격)."""
@@ -295,6 +299,21 @@ class EdgeAvoider:
       self.state = 'center' if (pos_ - self.target.offset) < 0.15 or self.target.x < -1.0 else 'centermove'
     goal = self.target.offset if (self.target is not None and self.state in ('nudge', 'hold', 'center', 'centermove') and not self.target.blocked and not self.target.late and
                                   (not self.target.center or self.target.center_go)) else 0.0
+    # K9(12-19 진욱님): 모델이 스스로 물체 반대쪽으로 비켜 가면, 그 위치에서 model_boost만큼 더 비킨 곳을 목표로(K9 목표보다 더 멀면)
+    self.model_off = None
+    t_ = self.target
+    if (t_ is not None and t_.confirmed and x.path is not None and t_.x > 1.0 and not t_.blocked and
+        self.state in ('nudge', 'hold', 'center', 'centermove')):
+      py = line_at(x.path, t_.x)
+      yl_, yr_ = line_at(x.left_line, t_.x), line_at(x.right_line, t_.x)
+      if py is not None and yl_ is not None and yr_ is not None:
+        mo = py - (yl_ + yr_) / 2             # 물체 위치에서 모델 경로의 차로 중심 기준 위치(오른쪽 +)
+        self.model_off = mo
+        lim = c.max_offset if not t_.center_go else 99.0
+        if t_.side == 'R' and mo < -c.model_follow_min:
+          goal = min(goal, max(-lim if not t_.center_go else t_.offset, mo - c.model_boost))
+        elif t_.side == 'L' and mo > c.model_follow_min:
+          goal = max(goal, min(lim, mo + c.model_boost))
     step = (c.center_rate if (self.target is not None and self.target.center_go) else c.offset_rate) * x.dt
     self.offset_cmd += max(-step, min(step, goal - self.offset_cmd))
 
@@ -331,4 +350,5 @@ class EdgeAvoider:
       return ''
     where = f"{t.side}{t.x:.0f}m/{t.y:+.1f}" if t is not None else '-'
     onc = f":onc{self.onc_near:.0f}" if self.onc_near is not None else ""
-    return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}{onc}"
+    mo = f":mdl{self.model_off:+.2f}" if self.model_off is not None else ""
+    return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}{onc}{mo}"
