@@ -1312,6 +1312,11 @@ class DesireHelper:
             not carstate.steeringPressed and not carstate.leftBlinker and not carstate.rightBlinker and
             not getattr(carstate, 'cruiseCancelState', False))
       self._k9_avoid_wait = self._k9_avoid_wait + 1 if ok else 0
+      # K9(12-19 진욱님): 느린 앞차 추월은 먼저 알림 → 진욱님이 깜빡이를 켜면 그대로 추월(기존 경로),
+      # 5초 넘게 반응이 없으면 그때 안전하면 스스로 추월. 복귀·취소·정지차 회피는 1초 확인 뒤 바로
+      prompt_age = int(8.0 / DT_MDL) - self._k9_prompt_frames
+      if p.startswith("slow:") and prompt_age < int(5.0 / DT_MDL):
+        return None
       if self._k9_avoid_wait >= int(1.0 / DT_MDL):
         self._k9_avoid_wait = 0
         self._k9_prompt_frames = 0
