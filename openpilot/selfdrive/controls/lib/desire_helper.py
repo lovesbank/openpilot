@@ -1553,7 +1553,7 @@ class DesireHelper:
         return ok, side.lane_line_info_mod == 0, near
 
       l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot)
-      r_ok, r_dash, _ = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
+      r_ok, r_dash, r_lead = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
       lead = radarState.leadOne
       self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
       x = AvoidInput(
@@ -1564,6 +1564,8 @@ class DesireHelper:
         left_ok=l_ok, right_ok=r_ok, left_dashed=l_dash, right_dashed=r_dash,
         left_lead_status=l_lead is not None, left_lead_drel=float(l_lead.dRel) if l_lead else 0.0,
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,
+        right_lead_status=r_lead is not None, right_lead_drel=float(r_lead.dRel) if r_lead else 0.0,
+        right_lead_vlead=float(r_lead.vLead) if r_lead else 0.0,
         lane_change_idle=(lc == LaneChangeState.off), lane_change_done=done,
         driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
         blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))

@@ -38,8 +38,10 @@ class AvoidConfig:
   cooldown_s: float = 60.0          # 차선 변경 뒤 이 시간 동안 새 요청 안 함
   lead_prob_min: float = 0.5        # 앞차 인식 신뢰도
   # 복귀
-  return_pass_margin_m: float = 30.0  # 추월한 차보다 이만큼 앞서면 복귀
-  return_timeout_s: float = 60.0      # 이 시간 안에 복귀 못 하면 포기
+  return_pass_margin_m: float = 50.0  # 추월한 차보다 이만큼 앞서면 복귀(12-19 진욱님: 50m)
+  return_timeout_s: float = 120.0     # 이 시간 안에 복귀 못 하면 포기(여러 대 연속 추월 고려)
+  return_look_m: float = 80.0         # 복귀할 차로 앞쪽 이 거리 안에 느린 차가 또 있으면 복귀하지 않고 계속 추월
+  return_slow_margin: float = 5 * KPH  # 그 차가 우리보다 이만큼 이상 느리면 '또 추월할 차'
   stall_cancel_s: float = 15.0        # 추월 중 앞차와의 차이가 줄지 않는 시간이 이만큼이면 추월 취소하고 원래 차로로
   stall_closing: float = 3 * KPH      # 이 속도 차이보다 덜 빠르면 '못 따라잡는 중'
   side_block_front_m: float = 40.0    # 옆 차선 앞쪽 이 거리 안에 차가 있으면 그쪽은 막힘
@@ -69,6 +71,9 @@ class AvoidInput:
   lane_change_done: bool    # 이번 프레임에 차선 변경이 끝남
   driver_override: bool     # 핸들·브레이크 조작
   blinker: bool = False     # 방향지시등 켜짐(운전자 레버). 새 판단은 쉬지만 복귀 추적은 유지
+  right_lead_status: bool = False  # 오른쪽 차선 앞차(레이더). 연속 추월 판단용
+  right_lead_drel: float = 0.0
+  right_lead_vlead: float = 0.0
 
 
 class LeadAvoidJudge:
@@ -148,6 +153,10 @@ class LeadAvoidJudge:
         self.ret['phase'] = 'returning'
         self.reason = f"cancel:{back}"
         return self._emit(back)
+      elif self.ret['gap'] < -c.return_pass_margin_m and back == 'laneRight' and x.right_lead_status and \
+           0 < x.right_lead_drel < c.return_look_m and x.right_lead_vlead < x.v_ego - c.return_slow_margin:
+        # K9(12-19 진욱님): 돌아갈 차로 앞에 느린 차가 또 있으면 그 차도 마저 추월(왼쪽 차로 유지)
+        self.reason = 'keep_passing'
       elif self.ret['gap'] < -c.return_pass_margin_m and back_ok and x.lane_change_idle and self.pending is None:
         if x.dist_to_turn_m >= 0:  # 복귀는 분기 근처여도 허용(원래 차선으로 돌아가는 것)
           self.ret['phase'] = 'returning'

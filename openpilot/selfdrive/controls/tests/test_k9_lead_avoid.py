@@ -48,8 +48,8 @@ def test_return_after_passing():
   assert run(j, base(), 10.0) == 'laneLeft'
   j.update(base(lane_change_idle=False))
   j.update(base(lane_change_done=True))
-  # 우리 100, 앞차 70 → 50m 뒤에서 30m 앞서려면 80m / 8.3m/s ≈ 10초
-  assert run(j, base(v_ego=100 * KPH), 14.0) == 'laneRight'
+  # 우리 100, 앞차 70 → 50m 뒤에서 50m 앞서려면 100m / 8.3m/s ≈ 12초
+  assert run(j, base(v_ego=100 * KPH), 16.0) == 'laneRight'
   assert j.first_reason == 'return:laneRight'
 
 
@@ -68,3 +68,15 @@ def test_overtake_accel_tag_parse():
   log = "L:ALC=1 |K9OT:110:120 |K9NOO:L:900:OK"
   lim, acc = log.split(" |K9OT:", 1)[1].split(" |", 1)[0].split(":")[:2]
   assert (int(lim), int(acc) * 0.01) == (110, 1.2)
+
+
+def test_keeps_passing_when_more_slow_cars_in_right_lane():
+  j = LeadAvoidJudge(AvoidConfig(mode=4))
+  assert run(j, base(), 10.0) == 'laneLeft'
+  j.update(base(lane_change_idle=False))
+  j.update(base(lane_change_done=True))
+  # 첫 차는 지났지만 오른쪽 차로 60m 앞에 시속 75 차가 또 있음 → 복귀하지 않음
+  more = base(v_ego=100 * KPH, right_lead_status=True, right_lead_drel=60.0, right_lead_vlead=75 * KPH)
+  assert run(j, more, 16.0) is None
+  # 그 차도 지나 오른쪽 앞이 비면 복귀
+  assert run(j, base(v_ego=100 * KPH), 2.0) == 'laneRight'
