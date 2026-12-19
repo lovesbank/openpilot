@@ -61,3 +61,10 @@ def test_cancel_when_lead_keeps_pace():
   # 앞차가 같이 빨라져 차이가 줄지 않음(우리 72, 추월 시작 때 앞차 70) → 15초 뒤 취소하고 복귀
   assert run(j, base(v_ego=72 * KPH), 16.0) == 'laneRight'
   assert j.first_reason == 'cancel:laneRight'
+
+
+def test_overtake_accel_tag_parse():
+  # 종방향 계획이 읽는 형식: " |K9OT:<제한속도>:<가속x0.01>"
+  log = "L:ALC=1 |K9OT:110:120 |K9NOO:L:900:OK"
+  lim, acc = log.split(" |K9OT:", 1)[1].split(" |", 1)[0].split(":")[:2]
+  assert (int(lim), int(acc) * 0.01) == (110, 1.2)

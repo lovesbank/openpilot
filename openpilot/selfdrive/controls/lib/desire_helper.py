@@ -239,8 +239,10 @@ class DesireHelper:
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
       try:
         self.k9LeadAvoidMode = self.params.get_int("K9LeadAvoidMode")
+        self.k9OvertakeAccel = self.params.get_int("K9OvertakeAccel")
       except Exception:
         self.k9LeadAvoidMode = 0
+        self.k9OvertakeAccel = 0
       try:
         self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
       except Exception:
@@ -1259,6 +1261,16 @@ class DesireHelper:
     # K9: 판단 결과를 modelV2.meta.desireLog 끝에 붙여 로그·알림에 쓴다.
     base_log = self.desireLog.split(" |K9")[0]
     k9_parts = []
+    # K9(12-19): 자동 추월 중(차선 옮기는 중~앞차를 30m 앞설 때까지) 가속을 잠깐 더 허용하라고 종방향 계획에 알림.
+    # 형식 K9OT:<제한속도>:<가속x0.01>. 제한속도를 모르면 0(그때는 크루즈 속도까지만).
+    try:
+      ret = self.k9_lead_avoid.ret
+      if (self.k9LeadAvoidMode >= 4 and getattr(self, "k9OvertakeAccel", 0) > 0 and ret is not None and
+          ret.get('dir') == 'laneLeft' and ret.get('phase') in ('going', 'passing') and
+          (ret.get('phase') == 'passing' or self.lane_change_state != LaneChangeState.off)):
+        k9_parts.append(f"K9OT:{int(getattr(self, '_k9_road_limit', 0))}:{int(self.k9OvertakeAccel)}")
+    except Exception:
+      pass
     if self._k9_prompt_frames > 0:
       k9_parts.append(f"K9AV:PROMPT:{self.k9Prompt}")
     elif self._k9_log_frames > 0:
@@ -1538,6 +1550,7 @@ class DesireHelper:
       l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot)
       r_ok, r_dash, _ = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
       lead = radarState.leadOne
+      self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
       x = AvoidInput(
         dt=DT_MDL, v_ego=carstate.vEgo, v_cruise=carstate.vCruise * CV.KPH_TO_MS,
         road_limit_kph=int(carrotMan.nRoadLimitSpeed), dist_to_turn_m=dist_turn,

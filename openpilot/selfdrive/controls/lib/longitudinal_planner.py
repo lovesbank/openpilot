@@ -212,6 +212,16 @@ class LongitudinalPlanner:
     if self.mpc.mode == 'acc':
       #accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
       accel_limits = [A_CRUISE_MIN, carrot.get_carrot_accel(v_ego)]
+      # K9(12-19): 자동 추월 중에는 가속 한도를 잠깐 올림(제한속도 아래일 때만, 목표 속도는 크루즈 그대로)
+      try:
+        k9_log = sm['modelV2'].meta.desireLog
+        if " |K9OT:" in k9_log:
+          lim, acc = k9_log.split(" |K9OT:", 1)[1].split(" |", 1)[0].split(":")[:2]
+          lim, acc = int(lim), int(acc) * 0.01
+          if 0.0 < acc <= 2.0 and (lim <= 0 or v_ego * 3.6 < lim - 2):
+            accel_limits[1] = max(accel_limits[1], acc)
+      except Exception:
+        pass
       curvature_future = get_future_curvature(sm['modelV2'], sm['controlsState'].desiredCurvature)
       a_lat_max = 3.0
       accel_limits_turns = limit_accel_in_turns(
