@@ -2483,7 +2483,7 @@
       "unit": 1,
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CanfdBlinkerKick",
       "title": "Panda/SPAS 깜박이 출력",
@@ -2502,7 +2502,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CanfdBlinkerKickMode",
       "title": "Panda/SPAS 송신 방식",
@@ -3537,7 +3537,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CommaPedalEnabled",
       "title": "Comma Pedal사용",
@@ -3555,7 +3555,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "HardwareC3xLite",
       "title": "C3X Lite 하드웨어",

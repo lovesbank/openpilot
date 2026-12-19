@@ -886,6 +886,7 @@ K9_HIDDEN_HYUNDAI = {
   "TeslaAutoTurnSignals", "TeslaAutoSpeedLimit", "TeslaCanTrafficStop", "TeslaManualLaneSignals", "TeslaModelDesireSignals",
   "TeslaModelPathSignals", "HDPuse", "CcncClusterDisplay", "CcncTrafficBackground", "CanfdHDA2", "HyundaiCanfdClusterDirectTx",
   "CanfdDebug", "VehicleSpeedCameraControlMode", "VehicleSpeedCameraDistanceTime", "ShowCameraWithCluster",
+  "CanfdBlinkerKick", "CanfdBlinkerKickMode", "CommaPedalEnabled", "HardwareC3xLite",
 }
 try:
   import json as _json, os as _os
@@ -909,5 +910,6 @@ def test_k9_hides_unused_items_for_hyundai_only_in_menu(settings):
   assert K9_HIDDEN_HYUNDAI <= hidden
   visible = {i["name"] for items in filtered.values() for i in items}
   assert K9_HIDDEN_HYUNDAI.isdisjoint(visible)
-  # 진욱님이 켜 둔 깜박이 출력, 티맵·당근 내비 과속카메라 감속(AutoNavi*)은 그대로 보임
-  assert {"CanfdBlinkerKick", "CanfdBlinkerKickMode", "AutoNaviSpeedCtrlMode", "AutoNaviSpeedDecelRate"} <= visible
+  # K9에서 실제로 쓰이는 것은 그대로 보임(티맵·당근 내비 과속카메라 감속, 카메라 SCC, LDWS, 외부 깜빡이 장치용 표시)
+  assert {"AutoNaviSpeedCtrlMode", "AutoNaviSpeedDecelRate", "HyundaiCameraSCC", "IsLdwsCar", "AutoBlinkerControl",
+          "ManualLaneChangeIndicator"} <= visible

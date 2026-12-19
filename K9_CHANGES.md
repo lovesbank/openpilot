@@ -288,3 +288,5 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 숨기지 않은 것: 진욱님이 켠 Panda/SPAS 깜박이 출력(CanfdBlinkerKick·Mode), 티맵·당근 내비 과속카메라 감속(AutoNavi*)
 - 시험: test_settings_schema 원본 시험 2개를 "K9 숨김 목록 빼고 같음"으로 고치고 K9 시험 1개 추가, check.sh 통과
 - 되돌리기: 해당 항목의 `"hidden_brands": ["hyundai"]` 지우기 또는 커밋 되돌리기
+- (같은 날 추가, 진욱님 "K9과 상관없는 항목 다 숨겨") 4개 더 숨김 → 총 58개: Panda/SPAS 깜박이 출력·송신 방식(CanfdBlinkerKick·Mode — 차엔 1로 저장돼 있었지만 interface.py CAN-FD 분기에서만 읽음, K9 CAN이라 효과 없음), Comma Pedal(카메라 SCC·크루즈 전용 차가 아닌 K9엔 작동 안 함), C3X Lite 하드웨어(진욱님 기기는 3X, 0 유지·잘못 켜는 것 방지)
+- 효과가 있어 남긴 것: HyundaiCameraSCC(1), IsLdwsCar(0, K9 차량 제어가 읽음), 깜빡이 자동 표시 4종(외부 깜빡이 장치가 있으면 작동), 패들 시프트, 코너 레이더
