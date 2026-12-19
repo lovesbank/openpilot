@@ -33,13 +33,15 @@ class AvoidConfig:
   dashed_confirm_s: float = 8.0     # 옆 차선과의 경계선이 점선으로 이 시간 이상 이어져야 함(터널 안 실선이 4초간 점선으로 잘못 읽힌 사례 있음, 000001ea 3449~3453초)
   refuse_cooldown_s: float = 30.0   # 요청했는데 차선 변경이 안 됐을 때(또는 그림자 모드) 다음 요청까지 대기
   # 공통 제외 조건
-  turn_block_m: float = 1500.0      # 내비 분기·출구까지 이 거리 안이면 작동 안 함
+  turn_block_m: float = 2000.0      # 내비 분기·출구까지 이 거리 안이면 작동 안 함(12-19 진욱님: 나들목 2km 전부터 추월 금지)
   curve_block_ratio: float = 1.15   # 커브 목표속도(vTurn)가 현재속도x이 값보다 낮으면(커브) 작동 안 함
   cooldown_s: float = 60.0          # 차선 변경 뒤 이 시간 동안 새 요청 안 함
   lead_prob_min: float = 0.5        # 앞차 인식 신뢰도
   # 복귀
   return_pass_margin_m: float = 30.0  # 추월한 차보다 이만큼 앞서면 복귀
   return_timeout_s: float = 60.0      # 이 시간 안에 복귀 못 하면 포기
+  stall_cancel_s: float = 15.0        # 추월 중 앞차와의 차이가 줄지 않는 시간이 이만큼이면 추월 취소하고 원래 차로로
+  stall_closing: float = 3 * KPH      # 이 속도 차이보다 덜 빠르면 '못 따라잡는 중'
   side_block_front_m: float = 40.0    # 옆 차선 앞쪽 이 거리 안에 차가 있으면 그쪽은 막힘
   side_block_rear_m: float = 15.0     # 옆 차선 뒤쪽 이 거리 안에 차가 있으면 막힘
 
@@ -122,8 +124,12 @@ class LeadAvoidJudge:
     # 앞차 상태 누적
     lead = x.lead_status and x.lead_prob >= c.lead_prob_min and x.lead_drel > 0
     stopped = lead and x.lead_vlead < c.stop_vlead
+    # K9(12-19): 기준 속도는 설정 속도와 제한속도 중 낮은 쪽. 제한속도를 넘겨야 하는 추월은 하지 않는다.
+    v_ref = x.v_cruise
+    if x.road_limit_kph > 0:
+      v_ref = min(v_ref, x.road_limit_kph * KPH)
     slow = (lead and not stopped and x.lead_drel < c.slow_dist_max and x.lead_vlead >= c.slow_min_vlead and
-            x.lead_vlead < x.v_cruise - c.slow_margin)
+            x.lead_vlead < v_ref - c.slow_margin)
     self.stop_t = self.stop_t + x.dt if stopped else 0.0
     self.slow_t = self.slow_t + x.dt if slow else 0.0
 
@@ -133,8 +139,15 @@ class LeadAvoidJudge:
       self.ret['gap'] -= (x.v_ego - self.ret['vlead']) * x.dt
       back = 'laneRight' if self.ret['dir'] == 'laneLeft' else 'laneLeft'
       back_ok = right_ok if back == 'laneRight' else left_ok
+      closing = x.v_ego - self.ret['vlead']
+      self.ret['stall'] = self.ret.get('stall', 0.0) + x.dt if closing < c.stall_closing else 0.0
       if self.ret['t'] > c.return_timeout_s or x.driver_override:
         self.ret = None
+      elif self.ret['stall'] >= c.stall_cancel_s and self.ret['gap'] > 0 and back_ok and x.lane_change_idle and self.pending is None:
+        # K9(12-19): 추월하려던 차가 같이 빨라져 못 지나가면 취소하고 원래 차로로
+        self.ret['phase'] = 'returning'
+        self.reason = f"cancel:{back}"
+        return self._emit(back)
       elif self.ret['gap'] < -c.return_pass_margin_m and back_ok and x.lane_change_idle and self.pending is None:
         if x.dist_to_turn_m >= 0:  # 복귀는 분기 근처여도 허용(원래 차선으로 돌아가는 것)
           self.ret['phase'] = 'returning'

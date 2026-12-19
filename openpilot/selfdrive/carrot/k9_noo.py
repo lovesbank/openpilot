@@ -9,6 +9,8 @@ MAX_DIST_M = 2000.0
 CONFIRM_S = 1.0       # 조건이 이만큼 이어지면 예고(GO)
 NOTICE_S = 2.0        # 화면 예고 후 이만큼 더 이어지면 시작(START)
 COOLDOWN_S = 10.0     # 한 번 시작한 뒤 다음 판단까지
+COOLDOWN_NEAR_S = 6.0  # K9(12-19): 분기 1km 안이면 다음 차로로 더 빨리(여러 차로를 옮겨야 할 때 시간 부족 방지)
+NEAR_DIST_M = 1000.0
 MIN_DIST_M = 150.0    # 분기가 이보다 가까우면 새로 시작하지 않음
 TYPES = ("fork left", "fork right", "atc left", "atc right")
 
@@ -66,7 +68,7 @@ class NooObserver:
       reason = "START"      # 예고 2초 뒤에도 조건 유지: 시작
       self.start = True
       self.ok_t = 0.0
-      self.cool_t = COOLDOWN_S
+      self.cool_t = COOLDOWN_NEAR_S if dist < NEAR_DIST_M else COOLDOWN_S
     elif reason == "OK" and self.ok_t >= CONFIRM_S:
       reason = "GO"         # 조건이 1초 이상 이어짐: 화면 예고
       self.notice = True

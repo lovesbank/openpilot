@@ -1285,7 +1285,9 @@ class DesireHelper:
     고속도로(티맵 제한속도 100 이상)에서만. 일반도로는 왼쪽이 반대 방향 차로일 수 있고 K9는 차선 색을 구분하지 못해 알림만 한다."""
     try:
       p = self.k9Prompt if self._k9_prompt_frames > 0 else ""
-      if self.k9LeadAvoidMode < 3 or not p.startswith("stopped:") or not lateral_active or self.lane_change_state != LaneChangeState.off:
+      # K9(12-19): 모드 4는 느린 앞차 추월(slow:), 추월 뒤 복귀(return:), 추월 취소(cancel:)도 같은 안전 확인 뒤 스스로 실행
+      kinds = ("stopped:",) if self.k9LeadAvoidMode < 4 else ("stopped:", "slow:", "return:", "cancel:")
+      if self.k9LeadAvoidMode < 3 or not p.startswith(kinds) or not lateral_active or self.lane_change_state != LaneChangeState.off:
         self._k9_avoid_wait = 0
         return None
       left = p.endswith("laneLeft")

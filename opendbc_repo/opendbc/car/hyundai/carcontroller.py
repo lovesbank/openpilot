@@ -367,6 +367,8 @@ class CarController(CarControllerBase):
       steerDeltaDown = params.get_int("CustomSteerDeltaDown")
       steerDeltaUpLC = params.get_int("CustomSteerDeltaUpLC")
       steerDeltaDownLC = params.get_int("CustomSteerDeltaDownLC")
+      # K9(12-19): 교차로 회전 중에만 핸들 감는 속도. 판다 안전 한도(10) 안으로 자름. 0이면 원래대로
+      self.k9_turn_delta_up = min(10, max(0, params.get_int("K9TurnSteerDeltaUp")))
       if steerMax > 0:
         self.params.STEER_MAX = steerMax
       if steerDeltaUp > 0:
@@ -414,6 +416,11 @@ class CarController(CarControllerBase):
     if hud_control.modelDesire in [3,4]:
       self.params.STEER_DELTA_UP = self.steerDeltaUpLC
       self.params.STEER_DELTA_DOWN = self.steerDeltaDownLC
+    elif (hud_control.modelDesire in [1, 2] and getattr(self, "k9_turn_delta_up", 0) > self.steerDeltaUp and
+          CS.out.vEgo < 30 / 3.6):
+      # K9: 교차로 좌·우회전(모델 의도 turnLeft/turnRight, 시속 30 아래)에서만 핸들을 더 빨리 감아 끝까지 돌게
+      self.params.STEER_DELTA_UP = self.k9_turn_delta_up
+      self.params.STEER_DELTA_DOWN = self.steerDeltaDown
     else:
       self.params.STEER_DELTA_UP = self.steerDeltaUp
       self.params.STEER_DELTA_DOWN = self.steerDeltaDown
