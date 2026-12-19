@@ -34,3 +34,7 @@ openpilot 공식 LogReader·FrameReader(소스 사본 안 tools/lib) 동작 확�
 
 ## 클라우드에서 쓰기
 `bash /home/claude/K9_Cloud/k9.sh sync|update|<명령>` (K9_BASE=/home/claude/K9_Cloud, 소스=저장소 k9-1.0.0)
+
+## check — 주행 후 자동 점검표 (2026-12-19)
+`bash tools/k9lab/run.sh check` (가장 최근 주행) 또는 `--only 000001fe`. 클라우드는 `bash /home/claude/K9_Cloud/k9.sh check`.
+새로 넣은 기능(차선 중앙 보정, 회전, 커브 감속·탈출, 조향 모터 정지 등)을 주행 한 번 단위로 한 장에 정리 → `LOG_ANALYSIS/K9LAB/check/<주행>.md`.
