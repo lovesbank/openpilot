@@ -229,3 +229,19 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - .claude/agents 8개, .claude/settings.json Hooks(위험 명령 차단, 커밋 전 비밀정보·로그 검사, push 전 check.sh, 수정 직후 문법 확인), tools/k9/hooks/*.sh
 - tools/k9lab(노트북 분석 도구 사본: table·anomaly·frame·optimize 추가), tools/k9/WINDOWS_SETUP.md, CLAUDE.md 7절
 - 차 제어 코드·설정값 변경 없음
+
+## 2026-12-19 k9-g4sync (시험 브랜치): G4 g4-2026 be622dd(1.0.0 통합판) 위에 K9 기능 합침
+- 뿌리를 G4 기록(be622dd)에 둠 → 앞으로 G4 업데이트를 바로 합칠 수 있음
+- K9 변경 92파일: 66개 그대로, 26개 3방향 합침. 손으로 푼 곳 10파일
+  - desire_helper: K9(NOO·정지차 피하기 원격 요청, 분기 늦은 시작 막기) 유지 + G4 변경 반영
+  - modeld: K9 liveTracks 구독·저속 회전 계산 + G4 Parallax(외부 장치, 기본 꺼짐) 둘 다
+  - curve_speed: K9 고속도로 램프 최저속도 유지
+  - route_speed·carrot_settings 설명·문서·번역: G4 최신판
+- carrot_settings 설명 끝맺음 '…니다.'를 G4 새 시험 규칙에 맞춤(K9 15곳, G4 4곳 — 문구 끝만)
+- 모델: G4 방식 그대로(내장 CD210 기본, 당근웹 → 도구 → 모델 변경에서 Scarab 선택). Scarab 파일은 콤마 공식과 같음
+- 검증: check.sh 통과, G4 관련 시험(차선변경·경로·모델 선택) 통과, 로그 재생 161구간 k9-1.0.0과 판단 100% 같음·오류 0
+
+## 2026-12-19 k9-1.0.0에 통합 (진욱님 지시 "Scarab 하나도 빼지 말고 k9-1.0.0 통합")
+- k9-1.0.0 = k9-g4sync 내용(G4 g4-2026 be622dd 1.0.0 통합판 전체 + K9 기능 전체)
+- K9 변경: 내장 모델 기본값 Scarab(big_model_catalog INTERNAL_DEFAULT). 웹에서 CD210을 고르면 그대로 따르고, Scarab이 켜지다 실패하면 그 부팅 동안만 CD210으로 자동 대체(G4 원래 안전장치)
+- 되돌리기: k9-1.0.0을 10971e329(통합 전) 내용으로 되돌리면 됨
