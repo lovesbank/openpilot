@@ -33,7 +33,7 @@ def seg_pass(path):
   """구간 하나를 한 번 읽어 점검용 숫자를 모은다."""
   r = collections.Counter(); P = {}; commit = ''
   lists = collections.defaultdict(list)
-  cs = cc = lp = dev = None; prev_lat = False; prev_f = False; prev_lc = None
+  cs = cc = lp = None; prev_lat = False; prev_f = False; prev_lc = None
   curve = None; exit_watch = 0.0; t_last = None
   for w, e in K.events(path):
     t = e.logMonoTime * 1e-9
