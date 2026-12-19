@@ -28,21 +28,27 @@ def test_no_boost_when_model_not_dodging():
   assert abs(a.offset_cmd - b.offset_cmd) < 1e-6
 
 
-def test_margin_1m_when_room_08_when_narrow():
-  from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig
+def test_margin_1m_in_lane_else_center_line():
+  from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput
   c = EdgeConfig()
-  assert c.min_margin == 0.8 and c.clear_margin >= 1.0     # 좁아도 0.8m, 여유 있으면 1m 넘게
-  # 물체가 선 바로 밖(안쪽 끝 1.65m): 지금 간격 0.7 → 목표 1.2까지 0.5m 이동 → 실제 약 1.1m 이상
+  assert c.min_margin == 1.0 and c.clear_margin >= 1.2
+  # 물체가 선 바로 밖(안쪽 끝 1.65m): 지금 0.7 → 0.5m 이동 → 약 1.1m → 차로 안에서 비켜감
   e = run(None, obj_y=2.6)
-  assert e.target is not None and not e.target.blocked and abs(e.offset_cmd + 0.5) < 0.02
-  # 물체가 차로 안으로 더 들어옴(안쪽 끝 1.25m): 지금 0.3 → 최대 0.8 이동 → 약 0.94m(0.8 이상) → 비켜감(막힘 아님)
-  e = run(None, obj_y=2.2)
-  assert e.target is not None and not e.target.blocked and abs(e.target.offset + 0.8) < 0.02
+  assert e.target is not None and not e.target.blocked and not e.target.center
+  # 물체가 차로 안으로 들어옴(안쪽 끝 1.25m): 차로 안 최대 이동으로 약 0.94m → 1m 못 냄 → 중앙선 넘기 대상
+  e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
+  for i in range(30):
+    x = 40.0 - 8.0 * 0.05 * i
+    e.update(EdgeInput(dt=0.05, v_ego=8.0, lat_active=True, lane_change_active=False, driver_steering=False,
+                       leads=[(0.9, x, 2.2, 0.0)], radar=[(x, 2.2, 0.0)], left_line=(XS, [-1.75] * 2), right_line=(XS, [1.75] * 2),
+                       lane_probs=(0.9, 0.9), center_road_ok=True))
+  assert e.target is not None and e.target.center and e.state in ('center', 'centermove')
+
 
 
 def test_expected_gap_logged_and_parse():
-  e = run(None, obj_y=2.2)                  # 좁음: 0.3 + 0.8*0.8 = 0.94m
-  assert abs(e.expected_gap() - 0.94) < 0.02
+  e = run(None, obj_y=2.45)                 # 지금 0.55 → 0.65 이동 목표 → 0.55 + 0.8*0.65 = 1.07m
+  assert abs(e.expected_gap() - 1.07) < 0.02
   log = " |" + e.log() + " |K9NOO:x"
   g = float(log.split(" |K9EV:nudge:", 1)[1].split(":gap", 1)[1].split(" ", 1)[0].split(":", 1)[0])
-  assert abs(g - 0.9) < 0.06               # carrot_serv가 읽는 값 → 시속 30 제한
+  assert abs(g - 1.1) < 0.06               # carrot_serv가 읽는 값 → 1.2 아래라 시속 50 제한
