@@ -278,7 +278,7 @@ def test_fixed_tuning_catalog_hides_longitudinal_pid_settings(settings, brand):
     for name in section["items"]
   }
 
-  assert hidden_names == hidden
+  assert hidden_names - K9_HIDDEN_HYUNDAI == hidden  # K9: 현대 차에서 효과 없는 항목은 따로 숨김
   assert hidden.isdisjoint(visible_names)
   assert hidden.isdisjoint(menu_names)
   assert all(
@@ -352,7 +352,7 @@ def test_ray_pedal_catalog_uses_identified_capability(settings, fingerprint, ped
   assert tuning <= {item["name"] for items in groups.values() for item in items}
   assert all(group["count"] == sum(not item.get("detail_parent") and not item.get("search_only")
                                   for item in filtered[group["group"]]) for group in counts)
-  assert hidden == (set() if expected else tuning)
+  assert hidden - K9_HIDDEN_HYUNDAI == (set() if expected else tuning)
 
 
 @pytest.mark.parametrize("car_params", [None, b"invalid"])
@@ -878,3 +878,36 @@ def test_carrot_cruise_mode(params):
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:4]] == ['0:', '1:', '2:']
     assert 'Jetson' in item[key] and 'Parallax' in item[key]
+
+
+# K9(2026-12-19 진욱님 "메뉴에서 숨기기"): K9(CAN 방식, 순정 내비 신호 없음, 외부 HUD 없음)에서 효과 없는 항목.
+# 코드·값은 그대로 두고 웹 메뉴에서만 숨긴다(hidden_brands). 되돌리려면 carrot_settings.json에서 hidden_brands 를 지운다.
+K9_HIDDEN_HYUNDAI = {
+  "TeslaAutoTurnSignals", "TeslaAutoSpeedLimit", "TeslaCanTrafficStop", "TeslaManualLaneSignals", "TeslaModelDesireSignals",
+  "TeslaModelPathSignals", "HDPuse", "CcncClusterDisplay", "CcncTrafficBackground", "CanfdHDA2", "HyundaiCanfdClusterDirectTx",
+  "CanfdDebug", "VehicleSpeedCameraControlMode", "VehicleSpeedCameraDistanceTime", "ShowCameraWithCluster",
+}
+try:
+  import json as _json, os as _os
+  _sp = _os.path.join(_os.path.dirname(__file__), "..", "..", "..", "carrot_settings.json")
+  K9_HIDDEN_HYUNDAI |= {p["name"] for p in _json.load(open(_sp, encoding="utf-8"))["params"]
+                        if p["name"].startswith(("VehicleNavi", "ClusterHud", "ClusterNaviMap"))}
+except Exception:
+  pass
+
+
+def _k9_hidden_all(settings):
+  return K9_HIDDEN_HYUNDAI | {p["name"] for p in settings["params"]
+                              if p["name"].startswith(("VehicleNavi", "ClusterHud", "ClusterNaviMap"))}
+
+
+def test_k9_hides_unused_items_for_hyundai_only_in_menu(settings):
+  assert _k9_hidden_all(settings) == K9_HIDDEN_HYUNDAI
+  groups, by_name, groups_list = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  filtered, _counts, menu, hidden = filter_settings_catalog_for_brand(groups, groups_list, categories, "hyundai")
+  assert K9_HIDDEN_HYUNDAI <= hidden
+  visible = {i["name"] for items in filtered.values() for i in items}
+  assert K9_HIDDEN_HYUNDAI.isdisjoint(visible)
+  # 진욱님이 켜 둔 깜박이 출력, 티맵·당근 내비 과속카메라 감속(AutoNavi*)은 그대로 보임
+  assert {"CanfdBlinkerKick", "CanfdBlinkerKickMode", "AutoNaviSpeedCtrlMode", "AutoNaviSpeedDecelRate"} <= visible

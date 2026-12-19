@@ -1855,7 +1855,7 @@
       "default": 6,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviRouteDrive",
       "title": "vNAVI 경로주행",
@@ -1873,7 +1873,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcSeparateSettings",
       "title": "vNAVI 전용 ATC 설정 사용",
@@ -1891,7 +1891,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcMode",
       "title": "ATC 동작 모드",
@@ -1908,7 +1908,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcTurnSpeed",
       "title": "ATC 회전 속도",
@@ -1925,7 +1925,7 @@
       "unit": 5,
       "display_unit": "speedKph"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcHighwaySpeed",
       "title": "vNAVI ATC 고속도로·자동차전용도로 속도",
@@ -1943,7 +1943,7 @@
       "unit": 5,
       "display_unit": "speedKph"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcTurnEnd",
       "title": "ATC 감속 유지 시간(초)",
@@ -1959,7 +1959,7 @@
       "default": 6,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcMapChange",
       "title": "ATC 자동 지도 전환",
@@ -1976,7 +1976,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "순정 내비 (vNAVI)",
       "name": "VehicleNaviAtcRightLaneChange",
       "title": "우회전 전 자동 차선변경 거리",
@@ -2378,7 +2378,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaAutoTurnSignals",
       "title": "Tesla 자동 방향지시등",
@@ -2394,7 +2394,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaAutoSpeedLimit",
       "title": "Tesla 자동 속도 휠",
@@ -2412,7 +2412,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaCanTrafficStop",
       "title": "Tesla CAN 빨간불 정지",
@@ -2429,7 +2429,7 @@
       "unit": 1,
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaManualLaneSignals",
       "title": "Tesla 수동 차로변경 램프",
@@ -2447,7 +2447,7 @@
       "unit": 1,
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaModelDesireSignals",
       "title": "Tesla 모델 의도 램프",
@@ -2465,7 +2465,7 @@
       "unit": 1,
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "TeslaModelPathSignals",
       "title": "Tesla 모델 경로 램프",
@@ -2550,7 +2550,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "HDPuse",
       "title": "HDP 사용(CCNC)",
@@ -2566,7 +2566,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CcncClusterDisplay",
       "title": "CCNC 계기판 순정형 표시",
@@ -2584,7 +2584,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CcncTrafficBackground",
       "title": "CCNC 계기판 신호등 배경",
@@ -3573,7 +3573,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CanfdHDA2",
       "title": "CANFD HDA2지원(0)",
@@ -3590,7 +3590,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "HyundaiCanfdClusterDirectTx",
       "title": "계기판 CAN 직접 송신",
@@ -3608,7 +3608,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "시작",
       "name": "CanfdDebug",
       "title": "CANFD Debug(0)",
@@ -4241,7 +4241,7 @@
       "unit": 10,
       "display_unit": "speedKph"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviCurveControl",
       "title": "차량 내비 커브 감속 제어",
@@ -4260,7 +4260,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviCurveMppControl",
       "title": "목적지 없는 예상 경로(MPP) 커브 감속",
@@ -4278,7 +4278,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviRampCurveControl",
       "title": "진출 램프 사전 커브 감속(조건부)",
@@ -4296,7 +4296,7 @@
       "unit": 1,
       "control": "toggle"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviCurveSpeedFactor",
       "title": "차량 내비 커브 목표속도 배율(100%)",
@@ -4314,7 +4314,7 @@
       "unit": 5,
       "display_unit": "percent"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviCurveCtrlEnd",
       "title": "차량 내비 커브 감속 완료 여유시간(3초)",
@@ -4330,7 +4330,7 @@
       "default": 3,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviJunctionAssist",
       "title": "차량 내비 분기·합류부 주행 보조",
@@ -4518,7 +4518,7 @@
       "default": 2,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviCanControl",
       "title": "차량 내비 CAN 감속 적용 모드",
@@ -4557,7 +4557,7 @@
       },
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviSchoolZoneControl",
       "title": "차량 내비 어린이보호구역 30km/h 제한",
@@ -4575,7 +4575,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancel",
       "title": "차량 내비 감속 중지 요청",
@@ -4593,7 +4593,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancelBox",
       "title": "감속 중지: 박스형 카메라",
@@ -4613,7 +4613,7 @@
       "detail_parent": "VehicleNaviDecelCancel",
       "detail_section": "camera"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancelMobileZone",
       "title": "감속 중지: 이동식 단속 구간",
@@ -4634,7 +4634,7 @@
       "detail_parent": "VehicleNaviDecelCancel",
       "detail_section": "camera"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancelBump",
       "title": "감속 중지: 과속방지턱",
@@ -4654,7 +4654,7 @@
       "detail_parent": "VehicleNaviDecelCancel",
       "detail_section": "bump"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancelUnknown",
       "title": "감속 중지: 과속카메라 종류 미탐지 건 [실험]",
@@ -4674,7 +4674,7 @@
       "detail_parent": "VehicleNaviDecelCancel",
       "detail_section": "camera"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviDecelCancelEarlyWarning",
       "title": "감속 중지: 경고 조기 시작 보정 [실험]",
@@ -4695,7 +4695,7 @@
       "detail_parent": "VehicleNaviDecelCancel",
       "detail_section": "camera"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleNaviSectionAvgControl",
       "title": "차량 내비 구간단속 평균속도 제어",
@@ -4714,7 +4714,7 @@
       "control": "toggle",
       "risk": "high"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleSpeedCameraControlMode",
       "title": "차량 수신 과속카메라 감속(항상 적용)",
@@ -4752,7 +4752,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "감속제어",
       "name": "VehicleSpeedCameraDistanceTime",
       "title": "차량 과속카메라 가상거리 시간(6.0초)",
@@ -4982,7 +4982,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "화면",
       "name": "ShowCameraWithCluster",
       "title": "외부 HUD 연결 시 본체 카메라(0)",
@@ -4998,7 +4998,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHud",
       "title": "외부 HUD 활성화(0)",
@@ -5015,7 +5015,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudMirror",
       "title": "외부 HUD 미러 모드(0)",
@@ -5031,7 +5031,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudDebug",
       "title": "외부 HUD 디버깅(0)",
@@ -5047,7 +5047,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudBrightness",
       "title": "외부 HUD 밝기(0)",
@@ -5064,7 +5064,7 @@
       "unit": 1,
       "display_unit": "percent"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudOrientation",
       "title": "외부 HUD 화면 회전(0)",
@@ -5101,7 +5101,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudEncoder",
       "title": "외부 HUD 인코더(0)",
@@ -5117,7 +5117,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudTheme",
       "title": "외부 HUD 테마(0)",
@@ -5133,7 +5133,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterNaviMapTheme",
       "title": "클러스터 내비 지도 테마(1)",
@@ -5167,7 +5167,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterNaviMapType",
       "title": "클러스터 내비 지도 종류(0)",
@@ -5198,7 +5198,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterNaviMapFps",
       "title": "클러스터 내비 지도 FPS(1)",
@@ -5234,7 +5234,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudScreenMode",
       "title": "외부 HUD 화면 모드(0)",
@@ -5251,7 +5251,7 @@
       "unit": 1,
       "control": "select"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudPanelLayout",
       "title": "외부 HUD 좌우 배치(0)",
@@ -5282,7 +5282,7 @@
         ]
       }
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudRadarInfo",
       "title": "외부 HUD 레이더 정보 표시(4)",
@@ -5299,7 +5299,7 @@
       "unit": 1,
       "control": "select"
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudRadarDisplay",
       "title": "외부 HUD 레이더 표시 옵션(0)",
@@ -5315,7 +5315,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudRadarSourceColor",
       "title": "외부 HUD 레이더 소스 색구분(0)",
@@ -5331,7 +5331,7 @@
       "default": 0,
       "unit": 1
     },
-    {
+    {"hidden_brands": ["hyundai"], 
       "group": "외부 HUD",
       "name": "ClusterHudCameraViewMode",
       "title": "외부 HUD 카메라 뷰 모드(0)",
