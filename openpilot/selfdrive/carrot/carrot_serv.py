@@ -288,6 +288,11 @@ class CarrotServ:
     self.atc_paused = False
     self._k9_fork_against_t = None
     self.atc_activate_count = 0
+    # K9(kan-sky e1330da): 로터리 통과 판정
+    self.rotary_curve_seen = False
+    self.rotary_passed = False
+    self.rotary_clear_time = 0.0
+    self.rotary_dist_last = 0.0
     self.atc_approach = None
     self.atc_turn_angle = None  # [x_turn_info, x_dist_to_turn, angle]
     self.atc_ramp_fork = None  # [x_turn_info, x_dist_to_turn, fork speed from the ramp curve]
@@ -1678,6 +1683,33 @@ class CarrotServ:
     except Exception:
       return None
 
+  def _update_rotary_passed(self, sm, x_turn_info, x_dist_to_turn):
+    # K9(kan-sky e1330da): 로터리 안내 지점은 실제 출구보다 뒤에 있고 ATC 속도는 그 지점까지 유지되어,
+    # 급커브를 빠져나온 뒤 직선에서도 가속이 막힌다. 곡률이 풀린 채 1초가 지나면 같은 안내가 끝날 때까지 ATC 속도 해제
+    if x_turn_info != 5 or x_dist_to_turn > self.rotary_dist_last + 50:
+      self.rotary_curve_seen = False
+      self.rotary_passed = False
+      self.rotary_clear_time = 0.0
+    self.rotary_dist_last = x_dist_to_turn
+    if x_turn_info != 5 or self.rotary_passed:
+      return self.rotary_passed
+    try:
+      curvature = abs(float(sm["controlsState"].curvature))
+    except Exception:
+      return False
+    if curvature >= 0.020:
+      self.rotary_curve_seen = True
+      self.rotary_clear_time = 0.0
+    elif self.rotary_curve_seen and curvature < 0.003:
+      now = time.monotonic()
+      if self.rotary_clear_time <= 0.0:
+        self.rotary_clear_time = now
+      elif now - self.rotary_clear_time >= 1.0:
+        self.rotary_passed = True
+    else:
+      self.rotary_clear_time = 0.0
+    return self.rotary_passed
+
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
                        controlled_access=None):
     use_stock_settings = self._use_vehicle_navi_atc_settings()
@@ -1835,6 +1867,8 @@ class CarrotServ:
         approach_dist -= max(0.0, v_ego_kph / 3.6) * RAMP_TAPER_LEAD_SEC
       atc_desired = min(atc_desired, self.calculate_current_speed(approach_dist, atc_speed, safe_sec, decel))
 
+    if check_steer and self._update_rotary_passed(sm, x_turn_info, x_dist_to_turn):
+      atc_desired = 250
 
     return atc_desired, atc_type, atc_speed, atc_dist
 
