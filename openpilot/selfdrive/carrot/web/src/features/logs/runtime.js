@@ -319,7 +319,7 @@ function openLogsVideoPlayer(title, src, options = {}) {
         previousSegment: options.previousSegment,
       })
     : null;
-  const hasSendAction = typeof options.onSegmentSend === "function" || typeof options.onSend === "function";
+  const hasSendAction = false;   // K9: 재생 화면의 "로그 업로드" 버튼 숨김(외부 서버 전송 금지)
   const hasMenuAction = typeof options.onSegmentMenu === "function" || typeof options.onMenu === "function";
   const sendButton = hasSendAction
     ? `<button class="dashcam-menu-btn dashcam-player-action dashcam-player-send" type="button" aria-label="${escapeHtml(getUIText("log_upload", "Upload Logs"))}" title="${escapeHtml(getUIText("log_upload", "Upload Logs"))}">
