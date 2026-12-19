@@ -245,3 +245,9 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - k9-1.0.0 = k9-g4sync 내용(G4 g4-2026 be622dd 1.0.0 통합판 전체 + K9 기능 전체)
 - K9 변경: 내장 모델 기본값 Scarab(big_model_catalog INTERNAL_DEFAULT). 웹에서 CD210을 고르면 그대로 따르고, Scarab이 켜지다 실패하면 그 부팅 동안만 CD210으로 자동 대체(G4 원래 안전장치)
 - 되돌리기: k9-1.0.0을 10971e329(통합 전) 내용으로 되돌리면 됨
+
+## 2026-12-19 Scarab을 예전 k9-1.0.0 방식으로 실행 (진욱님 선택 "예전 방식으로 돌리기")
+- 이유: Scarab 모델은 진욱님 차에서 181구간 오류 없이 돌았음(예전 방식). G4는 새 분리 실행 방식에 "오류가 아직 있을지도" 언급
+- 바꾼 것: models/driving_supercombo.onnx = 예전 k9-1.0.0 Scarab 파일(962396…), compile_modeld.py = 예전과 똑같음, modeld.py = G4 1.0.0 Scarab 처리 31줄 다시 넣음(K9·Parallax 부분 유지)
+- 기본 내장 모델: 'cd210' 자리(= modeld 직접 실행) → 화면 이름 'Scarab'. G4 새 분리 실행은 'Scarab (분리 실행)'으로 웹에서 고를 때만
+- 되돌리기: 이 커밋 이전(5ef81ee26)으로
