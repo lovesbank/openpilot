@@ -68,13 +68,14 @@ class EdgeConfig:
   center_v_min: float = 0.0       # 물체 뒤에 멈춘 상태에서도 시작(천천히 출발하며 비켜감)
   center_rate: float = 1.0         # 중앙선 쪽으로 옮기는 속도 m/s(정지 차량 6m 뒤에서 출발해도 닿기 전에 비키게)
   center_v_max: float = 30 * KPH
-  center_cross_max: float = 1.2  # 왼쪽 선을 넘는 최대 폭(내 차 왼쪽 끝 기준이 아니라 차 중심이 선 안쪽 ego_half에서 더 가는 폭)
+  center_cross_max: float = 3.3  # 왼쪽 선을 넘는 최대 폭. 12-19 진욱님: 안전하면 중앙선을 완전히 넘어도 됨(1.2 → 3.3, 차 전체가 반대 차로로)
   center_clear_s: float = 1.0    # 마주 오는 차 없음이 이만큼 이어져야 시작
   onc_v: float = 70 * KPH        # 마주 오는 차 속도 가정(일반도로)
   onc_range: float = 160.0       # 레이더로 확인할 수 있다고 보는 거리(K9 로그: 마주 오는 차 150~180m에서 잡힘)
   center_pass_v: float = 12 * KPH  # 중앙선 넘어 지나가는 속도(carrot_serv가 이 속도로 제한)
   onc_y_min: float = 0.5         # 왼쪽(모델 좌표 음수) 이 거리부터
   onc_y_max: float = 9.0
+  onc_buffer_s: float = 3.0      # 마주 오는 차가 있어도, 내가 넘어갔다 돌아오는 시간 + 이 여유보다 만나는 시간이 길면 넘어감
 
 
 @dataclass
@@ -132,6 +133,7 @@ class EdgeAvoider:
     self._radar_same_t = 0.0
     self.onc_clear_t = 0.0
     self.onc_near = None
+    self.onc_ok = False
 
   def margins(self, v_ego):
     """속도에 따른 (원하는 옆 간격, 최소 옆 간격)."""
@@ -214,13 +216,21 @@ class EdgeAvoider:
     self._radar_sig = sig
     radar_fresh = self._radar_same_t <= c.radar_stale_s
     # 마주 오는 차: 왼쪽에서 나를 향해 오는(지면 속도 음수) 레이더 물체 중 가장 가까운 것
-    onc = [d for d, y, vg in x.oncoming if vg < -1.0 and 0 < d < 250 and -c.onc_y_max < y < -c.onc_y_min]
-    self.onc_near = min(onc) if onc else None
+    onc = [(d, vg) for d, y, vg in x.oncoming if vg < -1.0 and 0 < d < 250 and -c.onc_y_max < y < -c.onc_y_min]
+    self.onc_near = min(d for d, _ in onc) if onc else None
+    self.onc_ok = False
     t0 = self.target
     if t0 is not None and t0.center:
-      t_pass = (max(t0.x, 0.0) + c.obj_len + 3.0) / max(min(x.v_ego, c.center_v_max), c.center_pass_v)   # 물체 끝을 지날 때까지
-      need = c.onc_v * t_pass + 20.0
-      clear = self.onc_near is None and need <= c.onc_range and radar_fresh
+      v_pass = max(min(x.v_ego, c.center_v_max), c.center_pass_v)
+      t_pass = (max(t0.x, 0.0) + c.obj_len + 3.0) / v_pass    # 물체 끝을 지날 때까지
+      t_back = abs(t0.offset) / max(c.center_rate, 0.1)        # 다시 내 차로로 돌아오는 시간
+      t_need = t_pass + t_back + c.onc_buffer_s
+      # 레이더에 아직 안 보이는 먼 차(시속 70 가정)도 그 시간 안에 못 오는지
+      unseen_ok = c.onc_v * t_pass + 20.0 <= c.onc_range
+      # K9(12-19 진욱님): 마주 오는 차가 보여도 만나는 시간이 넘어갔다 돌아오는 시간 + 3초보다 길면 넘어감
+      seen_ok = all(d / max(v_pass - vg, 0.5) >= t_need for d, vg in onc)
+      self.onc_ok = unseen_ok and seen_ok
+      clear = self.onc_ok and radar_fresh
       self.onc_clear_t = self.onc_clear_t + x.dt if clear else 0.0
     else:
       self.onc_clear_t = 0.0
@@ -263,8 +273,8 @@ class EdgeAvoider:
         # 물체 옆에 닿기 전에는 마주 오는 차가 없음이 이어질 때만 시작. 보이면 '막힘'(정지)으로
         if self.onc_clear_t >= c.center_clear_s and x.v_ego <= c.center_v_max + 2 * KPH:
           t.center_go = True
-      if t is not None and t.center_go and t.x > 2.0 and self.onc_near is not None:
-        t.center_go = False                  # 옆에 닿기 전에 마주 오는 차 발견: 거두고 다시 기다린다
+      if t is not None and t.center_go and t.x > 2.0 and not self.onc_ok:
+        t.center_go = False                  # 옆에 닿기 전에 시간이 모자라게 됨(마주 오는 차가 가까워짐): 거두고 다시 기다린다
         self.onc_clear_t = 0.0
       if t is not None and t.confirmed:
         if t.center and not t.center_go:

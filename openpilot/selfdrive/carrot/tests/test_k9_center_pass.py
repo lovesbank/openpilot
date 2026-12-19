@@ -32,3 +32,20 @@ def test_center_pass_needs_clear_oncoming_lane():
   assert e.state == 'centerwait' and not e.target.center_go
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
   assert all(s not in ('center', 'centermove') for s in step(e, 40, v=12.0, x0=60.0))             # 시속 43: 시작 안 함
+
+
+def test_center_pass_with_far_oncoming_when_time_is_enough():
+  # K9(12-19 진욱님): 마주 오는 차가 보여도 넘어갔다 돌아올 시간 + 3초 여유가 있으면 넘어감
+  e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
+  st = step(e, 30, onc=((200.0, -3.5, -8.0),))          # 200m 앞, 시속 29로 다가옴 → 만나기까지 약 15초
+  assert st[-1] in ('center', 'centermove')
+  e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
+  st = step(e, 40, onc=((60.0, -3.5, -8.0),))           # 60m 앞 → 약 5초 → 기다림
+  assert 'center' not in st and 'centermove' not in st
+
+
+def test_center_pass_can_cross_fully_when_object_blocks_most_of_lane():
+  # 물체가 차로 안쪽 깊이(차로 중심에서 0.2m) 있으면 차 전체가 중앙선을 넘어야 함 → 이제 허용(전엔 1.2m까지만 넘어 '막힘')
+  e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
+  st = step(e, 30, obj_y=0.2)
+  assert st[-1] in ('center', 'centermove') and e.target.offset < -2.0
