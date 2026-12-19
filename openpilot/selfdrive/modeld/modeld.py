@@ -93,7 +93,8 @@ def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
 
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
-                          lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float) -> log.ModelDataV2.Action:
+                          lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float,
+                          action_min_speed: float = 2.5, plan_steer_speed: float = 0.0, plan_steer_gain: float = 1.0) -> log.ModelDataV2.Action:
   plan = model_output['plan'][0]
   desired_accel, should_stop, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
                                                    plan[:,Plan.ACCELERATION][:,0],
@@ -114,6 +115,20 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
   else:
     desired_accel = model_output['action'][0,1]
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
+    if action_min_speed < 2.5 and v_ego < 2.5:
+      # K9: 시속 9km 아래에서도 실제 속도로 나눠 교차로 저속 회전이 덜 꺾이지 않게 함(K9LowSpeedTurnMin).
+      # 속도가 낮을수록 작은 값도 크게 불어나므로 핸들 끝 근처 곡률(0.2 1/m)로 묶음. 시속 9km 이상은 원래 계산 그대로.
+      desired_curvature = float(np.clip(model_output['action'][0,0] / (max(action_min_speed, v_ego))**2, -0.2, 0.2))
+    if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78:
+      # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
+      # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
+      # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
+      k9_v = max(v_ego, 0.5)
+      k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+      k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+      k9_plan_curv *= plan_steer_gain   # K9LowSpeedPlanGain: 저속 회전에서 꺾는 양(%). 100보다 작으면 덜 꺾어 크게 돎
+      k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
+      desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
     #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   desired_velocity_now = smooth_value(desired_velocity_now, prev_action.desiredVelocity, LONG_SMOOTH_SECONDS)
@@ -388,7 +403,7 @@ def main(demo=False):
   parallax_enabled = parallax.prepare(cloudlog)
   extra_services = ["controlsState"] if parallax_enabled else []
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
-                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", *extra_services])
+                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "liveTracks", *extra_services])  # K9: liveTracks(마주 오는 차 확인)
 
   publish_state = PublishState()
   params = Params()
@@ -437,6 +452,9 @@ def main(demo=False):
   lat_smooth_seconds = LAT_SMOOTH_SECONDS
   vEgoStopping = get_stopping_speed(params)
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+  k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))  # K9: 저속 회전 최저 계산 속도(m/s)
+  k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6  # K9: 이 속도 아래 회전은 경로 방식(m/s)
+  k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
   camera_gap = CameraGapTrace(cloudlog.event)
@@ -449,6 +467,9 @@ def main(demo=False):
       long_delay = params.get_float("LongActuatorDelay")*0.01
       vEgoStopping = get_stopping_speed(params)
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+      k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))
+      k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6
+      k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
       usbgpu_present_now = usbgpu_present()
@@ -583,7 +604,9 @@ def main(demo=False):
       else:
         lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping,
+                                     action_min_speed=k9_action_min_speed, plan_steer_speed=k9_plan_steer_speed,
+                                     plan_steer_gain=k9_plan_steer_gain)
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
       prev_action = action
@@ -611,6 +634,10 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      try:  # K9: 중앙선 넘어 비켜가기용 레이더 전체 물체(최근 0.35초 안에 받은 것만)
+        DH.k9_live_tracks = sm['liveTracks'] if (sm.alive['liveTracks'] and 0 <= indicator_now - sm.recv_time['liveTracks'] < .35) else None
+      except Exception:
+        DH.k9_live_tracks = None
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
@@ -623,6 +650,9 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.atcLaneChange = DH.atc_lane_change
       modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot
+      # K9: 길가·갓길 정차 차량 비켜가기 곡률 보정(모드 2에서만 0이 아님). prev_action에는 넣지 않아 누적되지 않음.
+      if DH.k9_edge_dk != 0.0 and sm['carControl'].latActive:
+        modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature + DH.k9_edge_dk)
       modelv2_send.modelV2.meta.laneChangeBlinkerHold = DH.blinker_hold_direction
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal

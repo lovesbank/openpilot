@@ -375,6 +375,51 @@ class SelfdriveD:
 
     self.update_atc_events()
 
+    # K9: 앞차 회피 알림 (desire_helper가 modelV2.meta.desireLog에 " |K9AV:PROMPT:<이유>:<방향>"을 싣는다)
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog
+      if " |K9AV:PROMPT:" in k9_log and self.sm['modelV2'].meta.laneChangeState == LaneChangeState.off:
+        k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1].split(" |", 1)[0]
+        k9_event = {"slow:laneLeft": EventName.k9OvertakeLeft, "stopped:laneLeft": EventName.k9AvoidLeft,
+                    "stopped:laneRight": EventName.k9AvoidRight, "return:laneRight": EventName.k9ReturnRight}.get(k9_prompt)
+        if k9_event is not None:
+          self.events.add(k9_event)
+    except Exception:
+      pass
+
+    # K9 NOO: 미리 차로 옮기기 예고
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog
+      if " |K9NOOP:" in k9_log:
+        self.events.add(EventName.k9NooLeft if k9_log.split(" |K9NOOP:", 1)[1][:1] == 'L' else EventName.k9NooRight)
+    except Exception:
+      pass
+
+    # K9: 경로 차선변경(진출·회전 준비)이 1초 넘게 대기 중이면 화면에 알림
+    try:
+      k9_atc = str(self.sm['carrotMan'].atcType) if self.sm.alive['carrotMan'] else ''
+      k9_wait = (self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange and
+                 k9_atc in ('fork right', 'fork left', 'atc right', 'atc left'))
+      self._k9_wait_frames = getattr(self, '_k9_wait_frames', 0) + 1 if k9_wait else 0
+      if self._k9_wait_frames > 100:
+        self.events.add(EventName.k9ExitWaitRight if 'right' in k9_atc else EventName.k9ExitWaitLeft)
+    except Exception:
+      pass
+
+    # K9: 오토크루즈 켜짐/꺼짐이 바뀌면 화면에 안내(오토크루즈 설정이 0이면 안내하지 않음)
+    try:
+      k9_cancel = bool(self.sm['carState'].cruiseCancelState)
+      k9_prev = getattr(self, '_k9_cancel_prev', None)
+      if k9_prev is not None and k9_cancel != k9_prev:
+        self._k9_ac_frames = 20 if self.params.get_int("AutoCruiseControl") != 0 else 0
+        self._k9_ac_event = EventName.k9AutoCruiseOff if k9_cancel else EventName.k9AutoCruiseOn
+      self._k9_cancel_prev = k9_cancel
+      if getattr(self, '_k9_ac_frames', 0) > 0:
+        self._k9_ac_frames -= 1
+        self.events.add(self._k9_ac_event)
+    except Exception:
+      pass
+
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection

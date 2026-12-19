@@ -73,3 +73,69 @@ def test_curvature_is_continuous_at_floor(action_functions):
   before = run_action(action_functions, 2.5 - 1e-8, .1).desiredCurvature
   after = run_action(action_functions, 2.5 + 1e-8, .1).desiredCurvature
   assert abs(after - before) < 1e-9
+
+
+# K9: K9LowSpeedTurnMin (저속 회전 최저 계산 속도)
+@pytest.mark.parametrize('speed', [.301, 1., 1.39, 2., 2.499])
+@pytest.mark.parametrize('lateral_accel', [-.3, .1, .3])
+def test_k9_low_speed_floor_uses_real_speed(action_functions, speed, lateral_accel):
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH))
+  output = {'plan': plan, 'action': np.array([[lateral_accel, -.2]])}
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  result = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05, action_min_speed=1.0)
+  assert result.desiredCurvature == pytest.approx(float(np.clip(lateral_accel / max(1.0, speed)**2, -.2, .2)))
+  assert abs(result.desiredCurvature) <= .2
+
+
+@pytest.mark.parametrize('speed', [2.5, 3., 10., 30.])
+def test_k9_low_speed_floor_unchanged_above_9kph(action_functions, speed):
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH))
+  output = {'plan': plan, 'action': np.array([[.3, -.2]])}
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  a = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05, action_min_speed=1.0)
+  b = action_functions.get_action_from_model(output, previous, .3, .4, speed, 0., .05)
+  assert a.desiredCurvature == b.desiredCurvature == pytest.approx(.3 / speed**2)
+
+
+# K9: K9LowSpeedPlanSteer (저속 회전은 경로 방식)
+def _k9_plan_output(psi_rate, lateral_accel):
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH))
+  plan[0, :, Plan.T_FROM_CURRENT_EULER][:, 2] = np.asarray(ModelConstants.T_IDXS) * psi_rate
+  plan[0, :, Plan.ORIENTATION_RATE][:, 2] = psi_rate
+  return {'plan': plan, 'action': np.array([[lateral_accel, -.2]])}
+
+
+@pytest.mark.parametrize('speed', [.5, .83, 1.4, 2.5, 4.1])
+def test_k9_plan_steer_used_below_threshold(action_functions, speed):
+  # 모델 경로는 초당 0.1rad 회전, 행동값은 0(서행에서 실제로 관찰된 상황)
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  r = action_functions.get_action_from_model(_k9_plan_output(.1, 0.), previous, .3, .4, speed, 0., .05,
+                                             action_min_speed=1.0, plan_steer_speed=15 / 3.6)
+  assert r.desiredCurvature == pytest.approx(float(np.clip(.1 / speed, -.2, .2)), rel=1e-6)   # 곡률 = 회전율 / 속도
+  off = action_functions.get_action_from_model(_k9_plan_output(.1, 0.), previous, .3, .4, speed, 0., .05, action_min_speed=1.0)
+  assert off.desiredCurvature == pytest.approx(0.)
+
+
+@pytest.mark.parametrize('speed', [7.0, 10., 30.])
+def test_k9_plan_steer_unchanged_above_blend(action_functions, speed):
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  a = action_functions.get_action_from_model(_k9_plan_output(.1, .3), previous, .3, .4, speed, 0., .05,
+                                             action_min_speed=1.0, plan_steer_speed=15 / 3.6)
+  assert a.desiredCurvature == pytest.approx(.3 / speed**2)
+
+
+def test_k9_plan_steer_blend_and_limit(action_functions):
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  v = 15 / 3.6 + 1.39                                   # 섞는 구간 한가운데
+  r = action_functions.get_action_from_model(_k9_plan_output(.1, .3), previous, .3, .4, v, 0., .05, plan_steer_speed=15 / 3.6)
+  assert r.desiredCurvature == pytest.approx(.5 * (.1 / v) + .5 * (.3 / v**2), rel=1e-3)
+  big = action_functions.get_action_from_model(_k9_plan_output(2., 0.), previous, .3, .4, .6, 0., .05, plan_steer_speed=15 / 3.6)
+  assert big.desiredCurvature == pytest.approx(.2)       # 핸들 끝 근처 곡률로 묶임
+
+
+def test_k9_plan_steer_gain_scales_low_speed_only(action_functions):
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  lo = action_functions.get_action_from_model(_k9_plan_output(.1, 0.), previous, .3, .4, 2.0, 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9)
+  assert lo.desiredCurvature == pytest.approx(.9 * .1 / 2.0, rel=1e-6)
+  hi = action_functions.get_action_from_model(_k9_plan_output(.1, .3), previous, .3, .4, 10., 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9)
+  assert hi.desiredCurvature == pytest.approx(.3 / 100.)

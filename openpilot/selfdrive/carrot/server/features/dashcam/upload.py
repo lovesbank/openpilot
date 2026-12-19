@@ -115,6 +115,9 @@ def discord_webhook_url(params: Any) -> str:
 
 
 async def send_discord_webhook(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS, K9_DISABLED
+  if BLOCK_MANUAL_REPORTS:
+    return dict(K9_DISABLED)
   url = (url or "").strip()
   if not url:
     return {"configured": False, "ok": False, "skipped": True}

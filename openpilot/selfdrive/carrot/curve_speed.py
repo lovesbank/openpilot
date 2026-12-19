@@ -36,7 +36,8 @@ class CurveSpeed:
   direction: float = 1.0
 
 
-def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ratio=1.0, a_ego=0.0):
+def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ratio=1.0, a_ego=0.0,
+                highway_floor_kph=0.0, floor_lat_accel=2.5, budget_fn=None):
   """Find the tightest distance-adjusted speed constraint on a valid model path.
 
   A three-node median rejects isolated yaw spikes before taking any minimum.
@@ -74,7 +75,10 @@ def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ra
   response_time = RESPONSE_TIME + (max(0.0, a_ego) + APPROACH_DECEL) / (2.0 * APPROACH_JERK)
   response_distance = v_ego * response_time
   floor_ms = max(5.0, lower_limit_kph) * ratio / 3.6
-  lateral_budget = TARGET_LAT_ACCEL / min(3.0, max(0.5, sensitivity))
+  # K9: 고속도로 램프 최저 속도. 커브마다 횡가속 상한(floor_lat_accel)을 넘지 않는 범위에서만 적용.
+  # 모델이 예측한 곡률은 실제보다 약 15% 작게 나와(로그 000001ea·ef 램프 5곳), 상한 2.5로 두어 실제 횡가속이 3.0 안에 들게 함.
+  k9_floor_ms = max(0.0, highway_floor_kph) * ratio / 3.6 if math.isfinite(highway_floor_kph) else 0.0
+  lateral_budget = TARGET_LAT_ACCEL / float(np.clip(sensitivity, 0.5, 3.0))
   best = CurveSpeed()
   found_valid = False
   for i in range(len(distance)):
@@ -88,7 +92,15 @@ def curve_speed(model, v_ego, sensitivity=1.0, lower_limit_kph=30.0, *, speed_ra
     curve = sorted(curvature[start:start + 3])[1]
     if abs(curve) < 1e-6:
       continue
-    curve_ms = max(floor_ms, math.sqrt(lateral_budget / abs(curve)))
+    # K9: 내 운전 배우기(모드 2). 배운 값이 있는 반경대만 그 값을 쓰고, 없으면 기존 설정 그대로.
+    node_budget = lateral_budget
+    if budget_fn is not None:
+      learned = budget_fn(curve)
+      if learned is not None and math.isfinite(learned) and learned > 0.0:
+        node_budget = learned
+    curve_ms = max(floor_ms, math.sqrt(node_budget / abs(curve)))
+    if k9_floor_ms > 0.0 and floor_lat_accel > 0.0:
+      curve_ms = max(curve_ms, min(k9_floor_ms, math.sqrt(floor_lat_accel / abs(curve))))
     braking_distance = max(0.0, distance[i] - response_distance)
     approach_ms = math.sqrt(curve_ms**2 + 2.0 * APPROACH_DECEL * braking_distance)
     approach_kph = min(NO_LIMIT_KPH, approach_ms * 3.6 / ratio)

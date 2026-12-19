@@ -61,7 +61,8 @@ NAVI_IMAGE_PARAM = "CarrotNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
-AUTO_ONROAD_DIAGNOSTICS = os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
+from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS, BLOCK_MANUAL_REPORTS
+AUTO_ONROAD_DIAGNOSTICS = (not BLOCK_EXTERNAL_REPORTS) and os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
 BROADCAST_INTERVAL = 1.0
 BROADCAST_REMOTE_INTERVAL = 0.2
 BROADCAST_NETWORK_ERROR_RETRY_INTERVAL = 5.0
@@ -276,6 +277,11 @@ class CarrotMan:
     self.remote_addr = None
 
     self.vision_curve_speed = VisionCurveSpeed()
+    # K9: 내 운전 배우기(커브 옆 방향 가속을 반경별로 학습). 모드 0 끔, 1 배우기만, 2 적용
+    self.k9_curve_learn_mode = 0
+    self.k9_curve_learner = None
+    self._k9_learn_last_t = None
+    self._k9_learn_count = 0
     self.carrot_curve_speed_params()
 
     self.is_running = True
@@ -737,7 +743,9 @@ class CarrotMan:
     print(f"[carrot_man] {label}: status={response.status_code} {response.text}")
     return response
 
-  def send_tmux_web(self, tmux_why, send_settings=False):
+  def send_tmux_web(self, tmux_why, send_settings=False, manual=False):
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
+      return None
     try:
       try:
         upload_settings = read_web_settings()
@@ -755,8 +763,10 @@ class CarrotMan:
       traceback.print_exc()
       return None
 
-  def send_tmux_carrot_logs(self, tmux_why, send_settings=False):
+  def send_tmux_carrot_logs(self, tmux_why, send_settings=False, manual=False):
     """Send the independent copy consumed by the Discord carrot_logs forum."""
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
+      return None
     try:
       payload = self._tmux_upload_payload(tmux_why)
       url, headers = carrot_logs_web_target()
@@ -766,12 +776,14 @@ class CarrotMan:
       traceback.print_exc()
       return None
 
-  def send_tmux_g4_web(self, tmux_why, send_settings=False):
+  def send_tmux_g4_web(self, tmux_why, send_settings=False, manual=False):
     """Mirror the tmux log onto the owner's own upload server.
 
     Best effort next to the DSM and carrot_logs uploads: a failure here never
     changes whether those two counted as successful.
     """
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
+      return None
     try:
       base_url = g4_web_upload_url()
       if not base_url:
@@ -868,7 +880,9 @@ class CarrotMan:
     ]
     return "\n".join(lines)[:1900]
 
-  def send_tmux_discord(self, tmux_why, web_ok=False, web_response=None, send_settings=False):
+  def send_tmux_discord(self, tmux_why, web_ok=False, web_response=None, send_settings=False, manual=False):
+    if BLOCK_EXTERNAL_REPORTS and (BLOCK_MANUAL_REPORTS or not manual):
+      return False
     url = self._tmux_discord_webhook_url()
     if not url:
       return False
@@ -1128,7 +1142,7 @@ class CarrotMan:
             carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
             self.send_tmux_g4_web(pending_tmux_reason, send_settings = False)
             discord_ok = self.send_tmux_discord(pending_tmux_reason, web_ok, web_response)
-            if web_ok or carrot_logs_ok or discord_ok:
+            if web_ok or carrot_logs_ok or discord_ok or BLOCK_EXTERNAL_REPORTS:  # K9: 전송 차단 시 재시도하지 않고 정리
               print(f"[carrot_man] tmux upload complete for {pending_tmux_reason}: web_ok={web_ok}, carrot_logs_ok={carrot_logs_ok}, discord_ok={discord_ok}")
               if pending_tmux_reason == "exception":
                 self.params.put_bool("CarrotExceptionSent", True)
@@ -1156,13 +1170,14 @@ class CarrotMan:
           socket.send(echo.encode())
         elif 'tmux_send' in json_obj:
           tmux_created = self.make_tmux_data()
-          web_response = self.send_tmux_web("tmux_send") if tmux_created else None
+          # K9: 당근웹 "로그 보내기"를 직접 눌렀을 때만 전송(manual=True). 자동 전송은 k9_privacy로 꺼져 있음.
+          web_response = self.send_tmux_web("tmux_send", manual=True) if tmux_created else None
           web_ok = web_response is not None and getattr(web_response, "ok", False)
-          carrot_logs_response = self.send_tmux_carrot_logs("tmux_send") if tmux_created else None
+          carrot_logs_response = self.send_tmux_carrot_logs("tmux_send", manual=True) if tmux_created else None
           carrot_logs_ok = carrot_logs_response is not None and getattr(carrot_logs_response, "ok", False)
-          g4_response = self.send_tmux_g4_web("tmux_send") if tmux_created else None
+          g4_response = self.send_tmux_g4_web("tmux_send", manual=True) if tmux_created else None
           g4_ok = g4_response is not None and getattr(g4_response, "ok", False)
-          discord_ok = self.send_tmux_discord("tmux_send", web_ok, web_response) if tmux_created else False
+          discord_ok = self.send_tmux_discord("tmux_send", web_ok, web_response, manual=True) if tmux_created else False
           result = "success" if web_ok or carrot_logs_ok or discord_ok else "failed"
           echo = json.dumps({"tmux_send": True, "result": result, "web_ok": web_ok, "carrot_logs_ok": carrot_logs_ok,
                              "discord_ok": discord_ok, "g4_ok": g4_ok})
@@ -1259,10 +1274,46 @@ class CarrotMan:
       return self.vision_curve_speed.update(None, time.monotonic())
     return self.vturn_speed(sm['carState'], sm)
 
+  def _k9_curve_learn(self, CS, sm):
+    """K9 내 운전 배우기: 운전자가 속도를 정해 지나간 커브를 기록. 적용할 함수(없으면 None)를 돌려준다."""
+    try:
+      if self.k9_curve_learner is None:
+        from openpilot.selfdrive.carrot.k9_curve_learn import CurveLearner
+        self.k9_curve_learn_mode = self.params.get_int("K9CurveLearnMode")
+        data = self.params.get("K9CurveLearnData")
+        self.k9_curve_learner = CurveLearner(data.decode() if isinstance(data, bytes) else (data or ""))
+      self._k9_learn_count += 1
+      if self._k9_learn_count % 100 == 0:
+        self.k9_curve_learn_mode = self.params.get_int("K9CurveLearnMode")
+      if self.k9_curve_learn_mode <= 0:
+        return None
+      now = time.monotonic()
+      dt = 0.0 if self._k9_learn_last_t is None else min(0.5, now - self._k9_learn_last_t)
+      self._k9_learn_last_t = now
+      model = sm['modelV2']
+      if sm.alive['modelV2'] and len(model.orientationRate.z) and len(model.velocity.x) and CS.vEgo > 1.0:
+        curvature = float(model.orientationRate.z[0]) / max(float(CS.vEgo), 1.0)
+        long_active = bool(sm['carControl'].longActive) if sm.alive['carControl'] else False
+        driver_speed = bool(CS.gasPressed) or not long_active
+        limit_kph = float(getattr(self.carrot_serv, 'nRoadLimitSpeed', 0) or 0)
+        self.k9_curve_learner.base = 1.9 / min(3.0, max(0.5, float(self.autoCurveSpeedFactor)))   # curve_speed.TARGET_LAT_ACCEL과 같은 식
+        if self.k9_curve_learner.update(dt, float(CS.vEgo), curvature, driver_speed, bool(CS.brakePressed), limit_kph):
+          self.params.put_nonblocking("K9CurveLearnData", self.k9_curve_learner.dump())
+          print(f"[carrot_man] K9 curve learn: {self.k9_curve_learner.last}")
+      return self.k9_curve_learner.budget if self.k9_curve_learn_mode >= 2 else None
+    except Exception as e:
+      if self._k9_learn_count % 200 == 1:
+        print(f"[carrot_man] K9 curve learn error: {e!r}")
+      return None
+
   def vturn_speed(self, CS, sm):
+    k9_budget_fn = self._k9_curve_learn(CS, sm)
     result = curve_speed(sm['modelV2'], CS.vEgo, self.autoCurveSpeedFactor,
                          self.carrot_serv.autoCurveSpeedLowerLimit,
-                         speed_ratio=CS.vCluRatio, a_ego=CS.aEgo)
+                         speed_ratio=CS.vCluRatio, a_ego=CS.aEgo,
+                         highway_floor_kph=(getattr(self.carrot_serv, 'k9HighwayRampMin', 0)
+                                            if getattr(self.carrot_serv, 'k9_on_highway', False) else 0.0),
+                         budget_fn=k9_budget_fn)
     return self.vision_curve_speed.update(result, time.monotonic(), model_time=sm.logMonoTime['modelV2'])
 
   def carrot_navi_thread(self):

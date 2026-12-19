@@ -513,13 +513,14 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
   assert not elsewhere.intersection(names)
   steering = next(group for group in driving["groups"] if group["id"] == "STEER")
   lane_change = next(section for section in steering["sections"] if section["id"] == "STEER_LANECHANGE")
-  assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck"]
+  assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck",
+                                  "K9LeadAvoidMode", "K9EdgeAvoidMode"]  # K9 추가 항목
   assert set(general["sections"][0]["items"]) == {
     "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
-    "AutoTurnMapChange",
+    "AutoTurnMapChange", "K9AtcForkStartDist", "K9AtcTurnStartDist", "K9AtcForkAuto", "K9AtcGapMode", "K9ExitEarly", "K9ForkCancelHold", "K9ExitHugMode", "K9ForkLateCut", "K9AtcLeftAuto", "K9ExitMemMode", "K9NooMode", "K9StopObstacleMode", "K9CenterPassMode", "K9HighwayRampMin", "AutoTurnControlHighwaySpeed",  # K9 추가 항목
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert (general["count"], stock["count"]) == (4, 9)
+  assert (general["count"], stock["count"]) == (19, 9)  # K9 항목 추가
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0

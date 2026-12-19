@@ -277,6 +277,12 @@ def main() -> None:
   parser.add_argument("--timeout", type=float, default=float(os.environ.get("CWEB_PUSH_TIMEOUT_S", DEFAULT_TIMEOUT_S)))
   args = parser.parse_args()
   heartbeat_url = args.heartbeat_url or _default_heartbeat_url(args.url)
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS
+  if BLOCK_EXTERNAL_REPORTS and not args.dry_run:
+    # K9: 기기 IP 보고 끔. 프로세스가 끝나면 관리자가 다시 띄우므로 대기만 한다.
+    print("[cweb_push] K9: external IP report disabled", flush=True)
+    while True:
+      time.sleep(3600)
 
   params = Params()
   reporter = CwebPushReporter(

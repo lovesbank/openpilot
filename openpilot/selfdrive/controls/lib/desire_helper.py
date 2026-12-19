@@ -1,4 +1,5 @@
 import math
+from collections import deque  # K9
 import time
 
 from openpilot.cereal import log
@@ -24,6 +25,11 @@ from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
+from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
+from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
+from openpilot.selfdrive.carrot.k9_noo import NooObserver  # K9
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
@@ -140,6 +146,45 @@ class DesireHelper:
     self.laneChangeDelay = 0.0
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
+    self.k9LeadAvoidMode = 0  # K9 앞차 회피: 0 끔, 1 판단만 기록, 2 추월·회피 알림(레버로 확인)
+
+    # K9 앞차 회피 판단부
+    self.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=0))
+    self._k9_prev_lc = LaneChangeState.off
+    self.k9AvoidLog = ""
+    self._k9_log_frames = 0
+    self.k9Prompt = ""          # 예: "slow:laneLeft" (selfdrived가 알림으로 표시)
+    self._k9_prompt_frames = 0
+    # K9 길가·갓길 정차 차량 비켜가기 (차선 안에서만)
+    self.k9EdgeAvoidMode = 0    # 0 끔, 1 판단만 기록, 2 비켜가기 조향
+    self.k9_edge = EdgeAvoider(EdgeConfig(mode=0))
+    self.k9_hug = ExitHug()
+    self.k9AtcLeftAuto = 0
+    self._k9_left_dash = 0
+    self.k9ExitHugMode = 1
+    self.k9ForkLateCut = 20
+    self.k9_edge_dk = 0.0       # modeld가 action.desiredCurvature에 더함
+    self.k9CenterPassMode = 0   # 중앙선 넘어 비켜가기: 0 끔, 1 판단만, 2 적용(K9EdgeAvoidMode 2와 함께)
+    self.k9_live_tracks = None  # modeld가 넣어 줌
+    # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
+    self.k9ExitEarly = 1        # 0 끔, 1 켬
+    self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
+    self._k9_exit_count = 0
+    self._k9_exit_far_count = 0
+    self._k9_exit_latch = 0
+    self.k9_exit_open = False
+    self.k9_exit_wait = False
+    # K9 나들목 기억: 진출 차로가 열린 지점을 저장해 두고 다음에 그 지점에서 미리 진입 (0 끔, 1 기록만, 2 적용)
+    self.k9ExitMemMode = 0
+    self.k9_exit_mem = None       # 처음 필요할 때 한 번만 읽는다
+    self._k9_mem_edge = deque(maxlen=int(5.0 / DT_MDL))   # 최근 5초 도로 끝 거리
+    self._k9_mem_log_frames = 0
+    self._k9_mem_prev_lc = LaneChangeState.off
+    # K9 NOO: 분기 2km 전부터 경로 쪽으로 미리 차로 옮기기 (0 끔, 1 기록만, 2 화면 예고 2초 뒤 차선변경 요청)
+    self._k9_noo_frames = 0
+    self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
+    self.k9NooMode = 0
+    self.k9_noo = NooObserver()
 
     # misc
     self.prev_desire_enabled = False
@@ -181,6 +226,40 @@ class DesireHelper:
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
+      try:
+        self.k9LeadAvoidMode = self.params.get_int("K9LeadAvoidMode")
+      except Exception:
+        self.k9LeadAvoidMode = 0
+      try:
+        self.k9EdgeAvoidMode = self.params.get_int("K9EdgeAvoidMode")
+      except Exception:
+        self.k9EdgeAvoidMode = 0
+      try:
+        self.k9AtcLeftAuto = self.params.get_int("K9AtcLeftAuto")
+      except Exception:
+        self.k9AtcLeftAuto = 0
+      try:
+        self.k9ExitHugMode = self.params.get_int("K9ExitHugMode")
+        self.k9ForkLateCut = self.params.get_int("K9ForkLateCut")
+      except Exception:
+        self.k9ExitHugMode = 0
+        self.k9ForkLateCut = 20
+      try:
+        self.k9CenterPassMode = self.params.get_int("K9CenterPassMode")
+      except Exception:
+        self.k9CenterPassMode = 0
+      try:
+        self.k9ExitEarly = self.params.get_int("K9ExitEarly")
+      except Exception:
+        self.k9ExitEarly = 0
+      try:
+        self.k9ExitMemMode = self.params.get_int("K9ExitMemMode")
+      except Exception:
+        self.k9ExitMemMode = 0
+      try:
+        self.k9NooMode = self.params.get_int("K9NooMode")
+      except Exception:
+        self.k9NooMode = 0
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -608,9 +687,21 @@ class DesireHelper:
     except (OSError, ValueError, TypeError, KeyError):
       # A failed intent/status channel cannot take down the model loop.
       assistant_direction = None
+    # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
+    # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
+    self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
+    k9_avoid_remote = self._k9_avoid_auto(carstate, carrotMan, radarState, lateral_active)
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
+    k9_noo_remote = self._k9_noo_observe(carstate, carrotMan, radarState, lateral_active, earlier_exit)
+    self._k9_noo_frames = max(0, self._k9_noo_frames - 1)
+    if k9_avoid_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
+      remote = k9_avoid_remote          # K9: 정지 차량을 피해 옆 차로로(모드 3, 고속도로에서만). 기존 원격 차선변경 경로 사용
+    if k9_noo_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
+      # 기존 '원격 차선변경 요청'과 같은 경로로 넣는다. 옆 차·사각지대·차선 종류 확인은 그 경로가 다시 한다.
+      remote = k9_noo_remote
+      self._k9_noo_frames = int(1.0 / DT_MDL)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
     confirmed_driver = bool(lever or physical_stalk_press or
@@ -635,7 +726,9 @@ class DesireHelper:
     atc_lane_change_manual_only = (
       atc_lane_change_requested and
       not driver_enabled and
-      self.atc_type in ("fork left", "atc left")
+      self.atc_type in ("fork left", "atc left") and
+      self._k9_noo_frames == 0 and   # K9 NOO(모드 2)가 예고 뒤 요청한 이동은 운전자 확인 없이 허용
+      not self._k9_left_auto_ok(carstate)   # K9AtcLeftAuto: 왼쪽도 안전하면 깜빡이·핸들 없이 자동
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Re-evaluate the complete admission, not just the one-frame dashed edge.
@@ -692,6 +785,59 @@ class DesireHelper:
           (not side.side_object_detected) and
           (side.bsd_hold_counter == 0)
         )
+      # K9: 분기 진출 차로가 열리기 시작하면(도로 끝이 3초 전보다 0.8m 이상 넓어지고 3m 이상) 바로 시작 조건으로 인정.
+      # 옆 차·사각지대·차선 종류 등 나머지 확인은 원래대로 뒤에서 한다.
+      self.k9_exit_open = False
+      try:
+        # 깜박이를 안 켠 경우(차가 스스로 하는 경로 차선변경)와 운전자가 같은 방향 깜박이를 켠 경우 모두 해당
+        k9_fork = ((self.atc_type == "fork right" and blinker_state == BLINKER_RIGHT) or
+                   (self.atc_type == "fork left" and blinker_state == BLINKER_LEFT))
+        k9_dist = float(getattr(carrotMan, "xDistToTurn", 0))
+        if self.k9ExitEarly > 0 and k9_fork and 60.0 < k9_dist < 450.0:
+          edge_now = float(side.dist_to_edge)
+          self._k9_exit_edge.append(edge_now)
+          widened = edge_now >= 3.0 and edge_now - min(self._k9_exit_edge) >= 0.8 and len(self._k9_exit_edge) >= 10
+          self._k9_exit_count = self._k9_exit_count + 1 if widened else 0
+          self.k9_exit_open = self._k9_exit_count >= 3
+          # K9ExitEarly 2: 진출 차로가 열리는 중(도로 끝이 3초 전보다 0.6m 이상 넓어지고 2.6m 이상)이고
+          # 앞쪽 50~75m에서도 계속 넓게 보이면(2.8m 이상) 3.0m가 되기 전에 미리 인정. 로그 재생에서 약 10m(0.4초) 일찍 시작.
+          # 실선·옆 차·사각지대 확인은 원래대로 뒤에서 한다.
+          if self.k9ExitEarly >= 2 and not self.k9_exit_open:
+            opening = (edge_now >= 2.6 and edge_now - min(self._k9_exit_edge) >= 0.6 and len(self._k9_exit_edge) >= 10 and
+                       self._k9_exit_far_gap(modeldata, side.name == "right"))
+            self._k9_exit_far_count = self._k9_exit_far_count + 1 if opening else 0
+            if self._k9_exit_far_count >= 3:
+              self._k9_exit_latch = int(2.0 / DT_MDL)     # 한 번 확인되면 2초 유지(값이 한두 번 흔들려도 다시 기다리지 않게)
+            if self._k9_exit_latch > 0:
+              self._k9_exit_latch = self._k9_exit_latch - 1 if edge_now >= 2.5 else 0
+              self.k9_exit_open = self._k9_exit_latch > 0
+        else:
+          self._k9_exit_edge.clear()
+          self._k9_exit_count = 0
+          self._k9_exit_far_count = 0
+          self._k9_exit_latch = 0
+        # K9 나들목 기억: 기록만 한다. 차선변경 판단에는 쓰지 않는다(실선 넘기 금지, 도로교통법 제14조 제5항).
+        self._k9_exit_memory(carrotMan, side, k9_dist)
+        # 진출 차로가 아직 안 열렸는데(옆 차로 없음 + 도로 끝까지 3.2m 미만 = 갓길뿐) 갓길 쪽으로 차선변경을 시작하지 않게 대기.
+        # 깜박이를 미리 켠 경우에도 진출 차로가 열릴 때까지 기다린다.
+        # (원본은 폭 2.5m 넘는 갓길도 '차로 있음'으로 보므로, 옆 차선 줄이 실제로 보이는지로 판단)
+        if (self.k9ExitEarly > 0 and k9_fork and 60.0 < k9_dist < 1500.0 and side.lane_exist_count.counter <= 0 and
+            float(side.dist_to_edge) < 3.2 and not self.k9_exit_open and
+            self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)):
+          side.lane_available = False      # 다음 주기에 다시 계산되는 값이라 이번 주기만 막는다
+          side.edge_available = False
+          side.lane_change_available_geom = False
+          side.lane_change_available = False
+          auto_lane_change_trigger = False
+          self.k9_exit_wait = True
+        else:
+          self.k9_exit_wait = False
+      except Exception:
+        self.k9_exit_open = False
+      if (self.k9_exit_open and not auto_lane_change_trigger and (self.auto_lane_change_enable or driver_enabled) and
+          not (atc_lane_change_manual_only and not driver_enabled) and
+          side.edge_available and not side.side_object_detected and side.bsd_hold_counter == 0):
+        auto_lane_change_trigger = True
       self.desireLog = (
         f"{side.name}:ALC={self.auto_lane_change_enable}, "
         #f"L={side.lane_available},E={side.edge_available}, "
@@ -892,6 +1038,12 @@ class DesireHelper:
               if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = not earlier_exit and not oem_bsd
+                # K9: 분기점까지 남은 시간이 너무 짧으면(기본 2초) 차가 스스로 시작하지 않는다(무리한 진입 방지).
+                # 운전자가 핸들에 힘을 주면 이 조건과 상관없이 시작한다. K9ForkLateCut 0.1초 단위, 0이면 끔.
+                if can_start and self.k9ForkLateCut > 0 and self.atc_type in ("fork left", "fork right"):
+                  k9_left = getattr(carrotMan, "xDistToTurn", None)
+                  if k9_left is not None and float(k9_left) < max(25.0, float(carstate.vEgo) * self.k9ForkLateCut * 0.1):
+                    can_start = False
                 # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
                 if right_atc_lane_change and side.lane_line_info_raw != 0:
                   can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)
@@ -1040,7 +1192,321 @@ class DesireHelper:
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and atc_lane_change_only:
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
+    # K9: 길가·갓길 정차 차량 비켜가기 (차선 안에서만, 곡률 보정값은 modeld가 적용)
+    self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active, carrotMan)
+    # K9: 분기 앞 차로 안 미리 붙기. 길가 비켜가기가 움직이는 중이면 그쪽이 우선.
+    hug_dk = self._k9_exit_hug(carstate, modeldata, lateral_active, carrotMan)
+    if self.k9_edge_dk == 0.0 and abs(self.k9_edge.offset_cmd) < 0.02:
+      self.k9_edge_dk = hug_dk
+    else:
+      self.k9_hug.reset()
+    # 부호 바로잡기(2026-12-18): 두 모듈은 '왼쪽 +'로 계산하지만 openpilot의 action.desiredCurvature는 '오른쪽 +'다.
+    # 로그 000001fc-40으로 확인: action 곡률과 '차선이 오른쪽으로 휘는 정도' 상관 +0.95, 핸들각(왼쪽 +)과 -0.98.
+    # 이전까지는 부호가 반대로 더해졌다(길가 비켜가기는 어떤 로그에서도 작동한 적 없음).
+    self.k9_edge_dk = -self.k9_edge_dk
+    # K9: 판단 결과를 modelV2.meta.desireLog 끝에 붙여 로그·알림에 쓴다.
+    base_log = self.desireLog.split(" |K9")[0]
+    k9_parts = []
+    if self._k9_prompt_frames > 0:
+      k9_parts.append(f"K9AV:PROMPT:{self.k9Prompt}")
+    elif self._k9_log_frames > 0:
+      self._k9_log_frames -= 1
+      k9_parts.append(self.k9AvoidLog)
+    if self.k9_noo.log:
+      k9_parts.append(self.k9_noo.log)
+    if self.k9NooMode >= 2 and self.k9_noo.notice:
+      k9_parts.append(f"K9NOOP:{self.k9_noo.side}")   # 화면 예고용
+    if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
+      self._k9_mem_log_frames -= 1
+      k9_parts.append(f"K9XM:{self.k9_exit_mem.state}")
+    hug_log = self.k9_hug.log() if self.k9ExitHugMode > 0 else ""
+    if hug_log:
+      k9_parts.append(hug_log)
+    edge_log = self.k9_edge.log() if self.k9EdgeAvoidMode > 0 else ""
+    if edge_log:
+      k9_parts.append(edge_log)
+    self.desireLog = base_log + "".join(f" |{p}" for p in k9_parts)
     return self.desire
+
+  def _k9_avoid_auto(self, carstate, carrotMan, radarState, lateral_active):
+    """K9 앞차 회피 모드 3: '정지 차량, 왼쪽/오른쪽으로' 알림이 1초 이어지고 그쪽 차로가 계속 안전하면 차선변경을 요청한다.
+    고속도로(티맵 제한속도 100 이상)에서만. 일반도로는 왼쪽이 반대 방향 차로일 수 있고 K9는 차선 색을 구분하지 못해 알림만 한다."""
+    try:
+      p = self.k9Prompt if self._k9_prompt_frames > 0 else ""
+      if self.k9LeadAvoidMode < 3 or not p.startswith("stopped:") or not lateral_active or self.lane_change_state != LaneChangeState.off:
+        self._k9_avoid_wait = 0
+        return None
+      left = p.endswith("laneLeft")
+      side = self.left if left else self.right
+      highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100
+      bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
+      ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
+            side.lane_available and side.lane_change_available and not bsd and side.bsd_hold_counter == 0 and
+            not side.side_object_detected and target_front_clear(radarState, left=left) and
+            not carstate.steeringPressed and not carstate.leftBlinker and not carstate.rightBlinker and
+            not getattr(carstate, 'cruiseCancelState', False))
+      self._k9_avoid_wait = self._k9_avoid_wait + 1 if ok else 0
+      if self._k9_avoid_wait >= int(1.0 / DT_MDL):
+        self._k9_avoid_wait = 0
+        self._k9_prompt_frames = 0
+        self.k9AvoidLog = f"K9AV:AUTO:{'laneLeft' if left else 'laneRight'}"
+        self._k9_log_frames = int(3.0 / DT_MDL)
+        return 'laneLeft' if left else 'laneRight'
+    except Exception:
+      self._k9_avoid_wait = 0
+    return None
+
+  def _k9_noo_observe(self, carstate, carrotMan, radarState, lateral_active, earlier_exit):
+    """K9 NOO. 모드 1은 기록만, 모드 2는 시작 순간에 'laneLeft'/'laneRight'를 돌려준다. 분기 안내가 없으면 바로 끝난다."""
+    noo = self.k9_noo
+    if self.k9NooMode <= 0:
+      noo.log = ""
+      noo.notice = False
+      return None
+    try:
+      atc_type = str(getattr(carrotMan, "atcType", ""))
+      if "fork" not in atc_type and "atc" not in atc_type:
+        noo.log = ""
+        noo.ok_t = 0.0
+        noo.notice = False
+        return None
+      left = "left" in atc_type
+      side = self.left if left else self.right
+      highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100 and carstate.vEgo > 60 / 3.6
+      bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
+      running = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+      noo.update(DT_MDL, atc_type, float(getattr(carrotMan, "xDistToTurn", 0) or 0), highway, bool(lateral_active), running,
+                 bool(earlier_exit), self._is_last_lane(side), int(side.lane_line_info_raw), int(side.lane_exist_count.counter),
+                 bool(side.lane_available and side.lane_change_available), bsd, int(side.bsd_hold_counter),
+                 bool(side.side_object_detected), bool(target_front_clear(radarState, left=left)),
+                 bool(carstate.steeringPressed or abs(carstate.steeringAngleDeg) > 15.0 or
+                      getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker))
+      if self.k9NooMode >= 2 and noo.start and self.lane_change_state == LaneChangeState.off:
+        return 'laneLeft' if left else 'laneRight'
+    except Exception:
+      noo.log = ""
+      noo.notice = False
+    return None
+
+  @staticmethod
+  def _k9_exit_far_gap(modeldata, right):
+    """앞쪽(약 50~75m)에서 내 차로 바깥 차선과 도로 끝 사이가 한 차로만큼(2.8m 이상) 넓게 보이는지. 자료가 이상하면 False."""
+    try:
+      edge = modeldata.roadEdges[1 if right else 0]
+      line = modeldata.laneLines[2 if right else 1]
+      prob = float(modeldata.laneLineProbs[2 if right else 1])
+      std = float(modeldata.roadEdgeStds[1 if right else 0])
+      if prob < 0.5 or std > 0.6 or len(edge.y) < 21 or len(line.y) < 21:
+        return False
+      sign = 1.0 if right else -1.0
+      far = sorted(sign * (float(edge.y[i]) - float(line.y[i])) for i in (16, 18, 20))[1]
+      return math.isfinite(far) and 2.8 <= far <= 6.0
+    except Exception:
+      return False
+
+  def _k9_exit_memory(self, carrotMan, side, dist):
+    """K9 나들목 기억(기록 전용). 진출 차로가 열려 실제로 들어간 지점을 GPS로 저장하고, 다음 통과 때 로그에 표시한다.
+    차선변경 판단에는 영향을 주지 않는다. 분기 안내(fork left/right)가 없으면 바로 끝난다(부하 없음)."""
+    fork_side = 'R' if self.atc_type == "fork right" else 'L' if self.atc_type == "fork left" else None
+    lc = self.lane_change_state
+    if self.k9ExitMemMode <= 0 or fork_side is None or not (60.0 < dist < 1500.0):
+      if self.k9_exit_mem is not None and lc == LaneChangeState.off:
+        self.k9_exit_mem.reset_pass()
+      self._k9_mem_edge.clear()
+      self._k9_mem_prev_lc = lc
+      return False
+    if (fork_side == 'R') != (side.name == "right"):
+      return False
+    if self.k9_exit_mem is None:
+      try:
+        data = self.params.get("K9ExitMemData")
+        data = data.decode() if isinstance(data, bytes) else (data or "")
+      except Exception:
+        data = ""
+      self.k9_exit_mem = ExitMemory(data)
+    mem = self.k9_exit_mem
+    want = LaneChangeDirection.right if fork_side == 'R' else LaneChangeDirection.left
+    edge = float(side.dist_to_edge)
+    if not math.isfinite(edge):
+      return False
+    self._k9_mem_edge.append(edge)
+    # 최근 5초 중 가장 좁았던 때보다 0.8m 이상 넓어지고 3m 이상 (2초 이상 쌓인 뒤에만 판단)
+    widened = len(self._k9_mem_edge) >= int(2.0 / DT_MDL) and edge >= 3.0 and edge - min(self._k9_mem_edge) >= 0.8
+    lat, lon = float(getattr(carrotMan, "xPosLat", 0.0)), float(getattr(carrotMan, "xPosLon", 0.0))
+    hdg = float(getattr(carrotMan, "xPosAngle", 0.0))
+    # 배우기: 열린 지점 후보 → 그쪽 차선변경 시작 → 완료되면 저장
+    if widened:
+      mem.note_open(lat, lon, hdg, fork_side, dist)
+    if lc == LaneChangeState.laneChangeStarting and self.lane_change_direction == want:
+      mem.note_started(fork_side)
+    if self._k9_mem_prev_lc == LaneChangeState.laneChangeFinishing and lc in (LaneChangeState.off, LaneChangeState.preLaneChange):
+      if mem.note_done():
+        self._k9_mem_log_frames = int(3.0 / DT_MDL)
+        try:
+          self.params.put_nonblocking("K9ExitMemData", mem.dumps())   # 새로 배웠을 때만 한 번 저장
+          mem.dirty = False
+        except Exception:
+          pass
+    self._k9_mem_prev_lc = lc
+    hit = mem.hit(lat, lon, hdg, fork_side, dist)
+    if hit:
+      self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
+    return False
+
+  def _k9_left_auto_ok(self, carstate):
+    """K9AtcLeftAuto(0 끔 = 원래대로 운전자 확인, 1 켬): 좌회전·왼쪽 분기 차로 옮기기를 깜빡이·핸들 없이 자동으로 할 수 있는지.
+    중앙선을 넘지 않도록 막는 조건:
+      - 왼쪽 차선이 점선으로 1초 이상 보임(K9 카메라는 실선 1·점선 0만 구분, 색은 모름. 시내 중앙선은 실선)
+      - 레이더 전체 물체(liveTracks)가 최근 것이고, 왼쪽 0.5~9m·160m 안에 마주 오는 물체(지면 속도 -1m/s 미만)가 없음
+    옆 차·사각지대·차로 폭 등 나머지 확인은 원래 차선변경 조건이 그대로 한다."""
+    if getattr(self, "k9AtcLeftAuto", 0) <= 0:
+      self._k9_left_dash = 0
+      return False
+    try:
+      dashed = int(getattr(carstate, "leftLaneLine", 1)) % 10 == 0
+      self._k9_left_dash = min(self._k9_left_dash + 1, 1000) if dashed else 0
+      if self._k9_left_dash < int(1.0 / DT_MDL):
+        return False
+      lt = self.k9_live_tracks
+      if lt is None:
+        return False
+      for p in lt.points:
+        d, y, vg = float(p.dRel), float(p.yRel), float(p.vLead)
+        if 0.0 < d < 160.0 and 0.5 < y < 9.0 and vg < -1.0:
+          return False
+      return True
+    except Exception:
+      return False
+
+  def _k9_exit_hug(self, carstate, modeldata, lateral_active, carrotMan):
+    """K9 분기 앞 차로 안 미리 붙기. 곡률 보정값(1/m, 왼쪽 +). 모드 2가 아니면 0."""
+    hug = self.k9_hug
+    hug.mode = int(self.k9ExitHugMode)
+    if hug.mode <= 0:
+      hug.reset()
+      return 0.0
+    try:
+      side = 1 if self.atc_type == "fork right" else -1 if self.atc_type == "fork left" else 0
+      st = self.right if side > 0 else self.left
+      blind = bool(carstate.rightBlindspot if side > 0 else carstate.leftBlindspot)
+      allowed = (bool(lateral_active) and not carstate.steeringPressed and side != 0 and
+                 self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
+                 not blind and not st.side_object_detected and st.bsd_hold_counter == 0)
+      lines = modeldata.laneLines
+      return float(hug.update(DT_MDL, float(carstate.vEgo), side, float(getattr(carrotMan, "xDistToTurn", 0)), allowed,
+                              (list(lines[1].x), list(lines[1].y)), (list(lines[2].x), list(lines[2].y)),
+                              (float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))))
+    except Exception:
+      hug.reset()
+      return 0.0
+
+  def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active, carrotMan=None):
+    """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""
+    edge = self.k9_edge
+    edge.cfg.mode = int(self.k9EdgeAvoidMode)
+    edge.cfg.center_mode = self.k9CenterPassMode >= 1 and edge.cfg.mode >= 1
+    if edge.cfg.mode <= 0:
+      edge.reset()
+      edge.offset_cmd = 0.0
+      return 0.0
+    try:
+      leads = []
+      for ld in modeldata.leadsV3:
+        if len(ld.x) and len(ld.y) and len(ld.v):
+          leads.append((float(ld.prob), float(ld.x[0]), float(ld.y[0]), float(ld.v[0])))
+      v_ego = float(carstate.vEgo)
+      radar = []
+      for name in ('leadsCenter', 'leadsLeft', 'leadsRight', 'leadsLeft2', 'leadsRight2'):
+        for o in getattr(radarState, name, []):
+          radar.append((float(o.dRel), -float(o.yRel), float(o.vLead)))  # 레이더 y(왼쪽 +) → 모델 y(오른쪽 +)
+      lines = modeldata.laneLines
+      left = (list(lines[1].x), list(lines[1].y))
+      right = (list(lines[2].x), list(lines[2].y))
+      probs = (float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))
+      # 중앙선 넘어 비켜가기 조건: 일반도로(티맵 제한속도 100 미만), 레이더 전체 물체가 최근 것, 왼쪽 후측방 경고·옆 물체 없음
+      onc = ()
+      lt = self.k9_live_tracks
+      if lt is not None:
+        onc = tuple((float(p.dRel), -float(p.yRel), float(p.vLead)) for p in lt.points)
+      road = int(getattr(carrotMan, 'nRoadLimitSpeed', 0)) if carrotMan is not None else 0
+      center_road_ok = (lt is not None and 0 < road < 100 and not carstate.leftBlindspot and self.left.bsd_hold_counter == 0 and
+                        not self.left.side_object_detected and not carstate.leftBlinker and not carstate.rightBlinker)
+      x = EdgeInput(dt=DT_MDL, v_ego=v_ego, lat_active=bool(lateral_active),
+                    lane_change_active=self.lane_change_state != LaneChangeState.off,
+                    driver_steering=bool(carstate.steeringPressed), leads=leads, radar=radar,
+                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc)
+      dk = edge.update(x)
+      if edge.target is not None and edge.target.center and self.k9CenterPassMode < 2:
+        dk = 0.0                     # 판단만(모드 1): 중앙선 쪽으로는 움직이지 않음
+      if (edge.cfg.mode >= 2 and edge.state == 'blocked' and edge.target is not None and not edge.target.prompted and
+          self.lane_change_state == LaneChangeState.off):
+        edge.target.prompted = True  # 물체 하나에 한 번만 알림
+        # 차선이 막힘: 반대쪽으로 피하라는 알림(차선 변경은 운전자가 레버로)
+        self.k9Prompt = 'stopped:laneLeft' if edge.blocked_side == 'R' else 'stopped:laneRight'
+        self._k9_prompt_frames = int(3.0 / DT_MDL)
+      return float(dk)
+    except Exception as e:
+      self.k9AvoidLog = f"K9EV:ERR:{type(e).__name__}"
+      self._k9_log_frames = int(2.0 / DT_MDL)
+      edge.reset()
+      return 0.0
+
+  def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
+    """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""
+    lc = self.lane_change_state
+    if lc != LaneChangeState.off:
+      self._k9_prompt_frames = 0  # 레버로 차선 변경이 시작되면 알림 종료
+    self._k9_prompt_frames = max(0, self._k9_prompt_frames - 1)
+    done = self._k9_prev_lc == LaneChangeState.laneChangeFinishing and lc == LaneChangeState.off
+    self._k9_prev_lc = lc
+    judge = self.k9_lead_avoid
+    judge.cfg.mode = int(self.k9LeadAvoidMode)
+    if judge.cfg.mode <= 0 or not lateral_active:
+      return None
+    try:
+      cfg = judge.cfg
+      dist_turn = float(carrotMan.xDistToTurn) if carrotMan.xTurnInfo > 0 else 99999.0
+      j_type = getattr(carrotMan, 'vehicleNaviJunctionType', 0)
+      j_dist = getattr(carrotMan, 'vehicleNaviJunctionDistance', 0)
+      if j_type and j_dist >= 0:
+        dist_turn = min(dist_turn, float(j_dist))
+      v_turn_kph = abs(carrotMan.vTurnSpeed)
+
+      def side_info(side, objs, blindspot):
+        objs = list(objs)
+        block = any(-cfg.side_block_rear_m < o.dRel < cfg.side_block_front_m for o in objs)
+        ok = bool(side.lane_change_available and side.lane_change_available_geom and not side.side_object_detected and
+                  side.bsd_hold_counter == 0 and not block and not blindspot)
+        ahead = [o for o in objs if 0 < o.dRel < cfg.left_look_m]
+        near = min(ahead, key=lambda z: z.dRel) if ahead else None
+        return ok, side.lane_line_info_mod == 0, near
+
+      l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot)
+      r_ok, r_dash, _ = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
+      lead = radarState.leadOne
+      x = AvoidInput(
+        dt=DT_MDL, v_ego=carstate.vEgo, v_cruise=carstate.vCruise * CV.KPH_TO_MS,
+        road_limit_kph=int(carrotMan.nRoadLimitSpeed), dist_to_turn_m=dist_turn,
+        v_turn=(v_turn_kph * CV.KPH_TO_MS if v_turn_kph else 99.0),
+        lead_status=bool(lead.status), lead_drel=float(lead.dRel), lead_vlead=float(lead.vLead), lead_prob=float(lead.modelProb),
+        left_ok=l_ok, right_ok=r_ok, left_dashed=l_dash, right_dashed=r_dash,
+        left_lead_status=l_lead is not None, left_lead_drel=float(l_lead.dRel) if l_lead else 0.0,
+        left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,
+        lane_change_idle=(lc == LaneChangeState.off), lane_change_done=done,
+        driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
+        blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))
+      out = judge.update(x)
+    except Exception as e:
+      self.k9AvoidLog = f"K9AV:ERR:{type(e).__name__}"
+      self._k9_log_frames = int(2.0 / DT_MDL)
+      return None
+    if out:
+      self.k9AvoidLog = f"K9AV:{judge.reason}:v{carstate.vEgo * 3.6:.0f}:L{lead.dRel:.0f}/{lead.vLead * 3.6:.0f}"
+      self._k9_log_frames = int(2.0 / DT_MDL)
+      if not out.startswith('shadow:'):
+        self.k9Prompt = judge.reason          # slow:laneLeft / stopped:laneLeft / stopped:laneRight / return:laneRight
+        self._k9_prompt_frames = int(8.0 / DT_MDL)
+    return None
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,
                           turn_hold_allowed, turn_pose):
