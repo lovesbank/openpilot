@@ -26,3 +26,15 @@ def test_model_dodging_gets_extra_margin():
 def test_no_boost_when_model_not_dodging():
   a, b = run(None), run(0.0)
   assert abs(a.offset_cmd - b.offset_cmd) < 1e-6
+
+
+def test_margin_1m_when_room_08_when_narrow():
+  from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig
+  c = EdgeConfig()
+  assert c.min_margin == 0.8 and c.clear_margin >= 1.0     # 좁아도 0.8m, 여유 있으면 1m 넘게
+  # 물체가 선 바로 밖(안쪽 끝 1.65m): 지금 간격 0.7 → 목표 1.2까지 0.5m 이동 → 실제 약 1.1m 이상
+  e = run(None, obj_y=2.6)
+  assert e.target is not None and not e.target.blocked and abs(e.offset_cmd + 0.5) < 0.02
+  # 물체가 차로 안으로 더 들어옴(안쪽 끝 1.25m): 지금 0.3 → 최대 0.8 이동 → 약 0.94m(0.8 이상) → 비켜감(막힘 아님)
+  e = run(None, obj_y=2.2)
+  assert e.target is not None and not e.target.blocked and abs(e.target.offset + 0.8) < 0.02
