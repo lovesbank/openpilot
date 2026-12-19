@@ -39,7 +39,7 @@ class AvoidConfig:
   lead_prob_min: float = 0.5        # 앞차 인식 신뢰도
   # 복귀
   return_pass_margin_m: float = 50.0  # 추월한 차보다 이만큼 앞서면 복귀(12-19 진욱님: 50m)
-  return_timeout_s: float = 120.0     # 이 시간 안에 복귀 못 하면 포기(여러 대 연속 추월 고려)
+  return_timeout_s: float = 180.0     # 이 시간 안에 복귀 못 하면 포기(여러 대 연속 추월 고려, 12-19 진욱님: 3분)
   return_look_m: float = 80.0         # 복귀할 차로 앞쪽 이 거리 안에 느린 차가 또 있으면 복귀하지 않고 계속 추월
   return_slow_margin: float = 5 * KPH  # 그 차가 우리보다 이만큼 이상 느리면 '또 추월할 차'
   stall_cancel_s: float = 15.0        # 추월 중 앞차와의 차이가 줄지 않는 시간이 이만큼이면 추월 취소하고 원래 차로로
