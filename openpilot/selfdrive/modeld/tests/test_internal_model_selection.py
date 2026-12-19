@@ -20,7 +20,7 @@ def test_internal_selection_is_independent_and_frozen(monkeypatch, tmp_path):
   catalog.select_internal('scarab')
   catalog.select('springbock')
   assert catalog.freeze_boot() == 'n16'
-  assert catalog.internal_id() == 'cd210'
+  assert catalog.internal_id() == 'scarab'  # K9: 고르지 않은 첫 부팅 기본은 Scarab
   monkeypatch.setattr(catalog, 'boot_id', lambda: 'second')
   assert catalog.freeze_boot() == 'springbock'
   assert catalog.internal_id() == 'scarab'
