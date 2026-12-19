@@ -1166,7 +1166,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # K9: 앞차 회피 알림. 차는 차선을 직접 바꾸지 않음. 운전자가 방향지시등 레버를 켜면 기존 차선 변경 기능이 실행.
   EventName.k9OvertakeLeft: {
     ET.WARNING: Alert(
-      "왼쪽 추월할까요?", "왼쪽 방향지시등을 켜면 차선을 바꿉니다",
+      "왼쪽 추월할까요?", "깜빡이를 켜면 바로 · 5초 뒤 안전하면 자동",
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
