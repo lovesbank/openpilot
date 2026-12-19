@@ -38,3 +38,11 @@ def test_margin_1m_when_room_08_when_narrow():
   # 물체가 차로 안으로 더 들어옴(안쪽 끝 1.25m): 지금 0.3 → 최대 0.8 이동 → 약 0.94m(0.8 이상) → 비켜감(막힘 아님)
   e = run(None, obj_y=2.2)
   assert e.target is not None and not e.target.blocked and abs(e.target.offset + 0.8) < 0.02
+
+
+def test_expected_gap_logged_and_parse():
+  e = run(None, obj_y=2.2)                  # 좁음: 0.3 + 0.8*0.8 = 0.94m
+  assert abs(e.expected_gap() - 0.94) < 0.02
+  log = " |" + e.log() + " |K9NOO:x"
+  g = float(log.split(" |K9EV:nudge:", 1)[1].split(":gap", 1)[1].split(" ", 1)[0].split(":", 1)[0])
+  assert abs(g - 0.9) < 0.06               # carrot_serv가 읽는 값 → 시속 30 제한

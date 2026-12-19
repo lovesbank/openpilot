@@ -2283,6 +2283,15 @@ class CarrotServ:
             _ox = 0.0
           _mv = 30.0 if _ox > 25.0 else (15.0 if _ox > 10.0 else 5.0)
           _cap = _mv if _cap is not None else None
+        # K9(12-19 진욱님 "안전하게 여유 있게"): 길가 정지 물체 옆을 지날 예상 간격이 1m 아래(좁은 길)면 시속 30, 1.2m 아래면 시속 50까지만
+        if " |K9EV:nudge:" in _dl and ":gap" in _dl:
+          try:
+            _g = float(_dl.split(" |K9EV:nudge:", 1)[1].split(":gap", 1)[1].split(" ", 1)[0].split(":", 1)[0])
+            _gc = 30.0 if _g < 1.0 else (50.0 if _g < 1.2 else None)
+            if _gc is not None:
+              _cap = _gc if _cap is None else min(_cap, _gc)
+          except Exception:
+            pass
         if _cap is not None and self.k9StopObstacleMode >= 2:
           k9_stop_speed = _cap
     except Exception:

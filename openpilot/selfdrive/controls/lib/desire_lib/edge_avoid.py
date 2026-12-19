@@ -121,6 +121,7 @@ class _Target:
   late: bool = False    # 처음 확인했을 때 비킬 시간이 부족했음 → 비켜가기 대신 알림
   center: bool = False  # 중앙선을 넘어야 지나갈 수 있는 물체
   center_go: bool = False  # 중앙선 넘어 비켜가기를 시작함
+  gap0: float = 9.9        # 비키기 전 물체와의 옆 간격(m)
 
 
 class EdgeAvoider:
@@ -200,7 +201,7 @@ class EdgeAvoider:
             late = False                        # 저속이라 시간은 충분(아래에서 마주 오는 차로 판단)
       else:
         off = max(0.0, min(c.max_offset, off))
-      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked, late=late, center=center))
+      out.append(_Target(side=side, x=lx, y=ly, offset=off, blocked=blocked, late=late, center=center, gap0=gap_now))
     return out
 
   def update(self, x: EdgeInput) -> float:
@@ -254,7 +255,7 @@ class EdgeAvoider:
         match = [k for k in cands if k.side == t.side and abs(k.x - t.x) < 8.0]
         if match:
           m = min(match, key=lambda k: abs(k.x - t.x))
-          t.x, t.y = m.x, m.y
+          t.x, t.y, t.gap0 = m.x, m.y, m.gap0
           if not t.center_go and not t.center:
             t.blocked, t.center = m.blocked, m.center
             if t.center:
@@ -344,6 +345,13 @@ class EdgeAvoider:
       self.dk = max(-lim, min(lim, dk))
     return self.dk if c.mode >= 2 else 0.0
 
+  def expected_gap(self):
+    """비켜 지나갈 때 예상 옆 간격(m). 실제 이동은 목표의 약 80%."""
+    t = self.target
+    if t is None:
+      return 9.9
+    return t.gap0 + 0.8 * abs(t.offset if not t.blocked else 0.0)
+
   def log(self):
     t = self.target
     if t is None and abs(self.offset_cmd) < 0.02:
@@ -351,4 +359,6 @@ class EdgeAvoider:
     where = f"{t.side}{t.x:.0f}m/{t.y:+.1f}" if t is not None else '-'
     onc = f":onc{self.onc_near:.0f}" if self.onc_near is not None else ""
     mo = f":mdl{self.model_off:+.2f}" if self.model_off is not None else ""
+    if t is not None and not t.center:
+      mo += f":gap{self.expected_gap():.1f}"
     return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}{onc}{mo}"
