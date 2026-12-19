@@ -24,6 +24,15 @@ case "$1" in
     done; echo "새로 받은 파일 $n개";;
   update) cd $SRC && git checkout -q k9-1.0.0 && git pull -q k9 k9-1.0.0 && git log -1 --format='소스 %h %s';;
   table|anomaly|frame|optimize|can|plot|stats) exec python3 $SRC/tools/k9lab/k9extra.py "$@";;
+  check) shift; exec python3 $SRC/tools/k9lab/k9check.py check "$@";;
+  backup) D=$(date +%Y%m%d); W=/tmp/k9bk; rm -rf $W; mkdir -p $W
+    git clone -q --depth 1 -b cloud-backup https://github.com/lovesbank/K9-Claude-Development $W/r || { echo 백업 실패; exit 1; }
+    (cd /home/claude && tar --exclude='*.npz' -czf $W/r/work/k9cloud-work-$D.tar.gz K9_Cloud/k9.sh K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null)
+    ls -t $W/r/work/*.tar.gz | tail -n +4 | xargs -r git -C $W/r rm -q   # 최근 3개만
+    (cd $W/r && git add -A && git -c user.name=lovesbank -c user.email=lovesbank@users.noreply.github.com commit -qm "backup $D" && git push -q origin cloud-backup) && echo "작업 백업 완료 $D"
+    L=/home/claude/k9restore/logs; [ -e $L/.git ] || git clone -q --depth 1 -b cloud-logs https://github.com/lovesbank/K9-Claude-Development $L || exit 1; n=0
+    for f in $B/DRIVING_LOGS/ORIGINAL/*rlog*; do [ -e "$L/ORIGINAL/$(basename $f)" ] || { cp -L "$f" $L/ORIGINAL/; n=$((n+1)); }; done
+    (cd $L && git add -A && git -c user.name=lovesbank -c user.email=lovesbank@users.noreply.github.com commit -qm "logs $D" && git push -q origin cloud-logs) >/dev/null 2>&1; echo "로그 백업 새로 $n개";;
   *) exec python3 $SRC/tools/k9lab/k9lab.py "$@";;
 esac
 EOS
@@ -31,7 +40,13 @@ chmod +x $B/k9.sh
 S=$H/K9_Development_System; mkdir -p $S/K9_Log_Analyzer $S/K9_Optimization $S/K9_Validation/reports $S/K9_Documentation
 ln -sfn $SRC $S/K9_Source; ln -sfn $B/DRIVING_LOGS/ORIGINAL $S/K9_Log_Analyzer/logs; ln -sfn $B/LOG_ANALYSIS/K9LAB $S/K9_Log_Analyzer/analysis
 ln -sfn $SRC/tools/k9lab $S/K9_Log_Analyzer/scripts; ln -sfn $B/PARAMETER_OPTIMIZATION $S/K9_Optimization/optuna; ln -sfn $SRC/.claude/agents $S/K9_AI_Agents
-echo "[4/5] 로그 받기(깃허브 drivelogs)"
+echo "[4/5] 로그·작업 되살리기(비공개 저장소 cloud-logs·cloud-backup 브랜치) + 새 로그 받기(drivelogs)"
+if [ ! -e $H/k9restore/logs/.git ]; then git clone -q --depth 1 -b cloud-logs https://github.com/lovesbank/K9-Claude-Development $H/k9restore/logs; fi
+for f in $H/k9restore/logs/ORIGINAL/*; do [ -e "$B/DRIVING_LOGS/ORIGINAL/$(basename $f)" ] || ln -s "$f" $B/DRIVING_LOGS/ORIGINAL/; done
+if [ ! -e $B/LOG_ANALYSIS/K9LAB ]; then
+  git clone -q --depth 1 -b cloud-backup https://github.com/lovesbank/K9-Claude-Development $H/k9restore/work && \
+  tar -xzf "$(ls -t $H/k9restore/work/work/*.tar.gz | head -1)" -C $H --skip-old-files K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null
+fi
 bash $B/k9.sh sync
 echo "[5/5] 확인"
 n=$(ls $B/DRIVING_LOGS/ORIGINAL | grep -c rlog); echo "  로그 $n구간"

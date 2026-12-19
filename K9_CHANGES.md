@@ -315,3 +315,9 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 처음 가는 나들목 미리 감속: 이미 있음(AutoTurnControlHighwaySpeed 70: 모든 분기 앞 시속 70까지)
 - 놓치면 포기: 이미 있음(K9ForkLateCut 2초: 분기까지 2초 안 남으면 스스로 시작 안 함)
 - (19:17 진욱님 "항목 수정해서 올려") 묶음 16: K9ExitEarly 0 → 2
+
+## 2026-12-19 클라우드 작업 공간 백업·되살리기 (진욱님 "미리미리 백업해서 보관하고 되살리고 대비해")
+- 비공개 저장소 lovesbank/K9-Claude-Development에 브랜치 2개(릴리스는 이 세션에서 만들 수 없어 브랜치 사용, 노트북 자동 정리 프로그램은 drivelogs 릴리스만 지움)
+  - cloud-logs: 주행 로그 원본 425구간(4.9GB) 사본. 깃허브 drivelogs에는 5개만 남아 있어(노트북이 분석 끝난 것을 지움) 클라우드가 지워지면 되살릴 곳이 노트북뿐이었음
+  - cloud-backup: 분석 결과(LOG_ANALYSIS), 최적화 결과, 실행기, 검증 스크립트 압축(최근 3개 보관)
+- cloud_setup.sh: 되살릴 때 두 브랜치에서 로그·분석 결과를 먼저 가져옴. k9.sh에 check(점검표)·backup(백업) 명령 추가
