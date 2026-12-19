@@ -14,8 +14,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
-INTERNAL = {'cd210': 'CD210', 'scarab': 'Scarab'}
-INTERNAL_DEFAULT = 'scarab'  # K9: 고르지 않았을 때 기본 내장 모델은 Scarab(웹에서 CD210을 고르면 그대로 따름)
+# K9: 기본 내장 모델(cd210 자리)은 Scarab을 예전 k9-1.0.0 방식(modeld 직접 실행)으로 돌린다. 'scarab'은 G4 새 분리 실행 방식(선택)
+INTERNAL = {'cd210': 'Scarab', 'scarab': 'Scarab (분리 실행)'}
+INTERNAL_DEFAULT = 'cd210'
 
 
 _LOCK = threading.RLock()

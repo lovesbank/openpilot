@@ -10,7 +10,7 @@ from openpilot.selfdrive.modeld import internal_model, cheddar_model, cheddar_ru
 def test_internal_default_is_cd210():
   path = Path(__file__).parents[1] / 'models/driving_supercombo.onnx'
   with path.open('rb') as stream:
-    assert hashlib.file_digest(stream, 'sha256').hexdigest() == 'f73a9e535523d5e9acb9e642c64e33d631825dc8ba74123757d107cedd047bb5'
+    assert hashlib.file_digest(stream, 'sha256').hexdigest() == '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548'  # K9: 기본 모델 파일 = Scarab(예전 k9-1.0.0과 같은 파일)
 
 
 def test_internal_selection_is_independent_and_frozen(monkeypatch, tmp_path):
@@ -20,7 +20,7 @@ def test_internal_selection_is_independent_and_frozen(monkeypatch, tmp_path):
   catalog.select_internal('scarab')
   catalog.select('springbock')
   assert catalog.freeze_boot() == 'n16'
-  assert catalog.internal_id() == 'scarab'  # K9: 고르지 않은 첫 부팅 기본은 Scarab
+  assert catalog.internal_id() == 'cd210'
   monkeypatch.setattr(catalog, 'boot_id', lambda: 'second')
   assert catalog.freeze_boot() == 'springbock'
   assert catalog.internal_id() == 'scarab'
