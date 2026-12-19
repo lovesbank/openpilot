@@ -37,10 +37,10 @@ class EdgeConfig:
   max_speed: float = 110 * KPH
   veh_half: float = 0.95         # 정차 차량 반폭
   ego_half: float = 0.95         # 내 차 반폭(K9 전폭 약 1.9m)
-  clear_margin: float = 0.6      # 원하는 옆 간격(저속)
-  clear_margin_hi: float = 1.0   # 원하는 옆 간격(고속)
-  min_margin: float = 0.35       # 이보다 좁으면 비켜가기 대신 '막힘'(저속)
-  min_margin_hi: float = 0.6     # 같은 뜻(고속)
+  clear_margin: float = 1.2      # 원하는 옆 간격(저속). 12-19 진욱님 "물체에서 1m는 돼야": 0.6 → 1.2(실제 이동이 목표의 약 80%라 최소 1m가 남게)
+  clear_margin_hi: float = 1.4   # 원하는 옆 간격(고속) 1.0 → 1.4
+  min_margin: float = 1.0        # 이보다 좁으면 차로 안 비켜가기 대신 중앙선 넘기(조건 맞을 때) 또는 '막힘'(저속). 0.35 → 1.0
+  min_margin_hi: float = 1.0     # 같은 뜻(고속) 0.6 → 1.0
   margin_v_lo: float = 30 * KPH  # 이 속도 이하는 저속 값
   margin_v_hi: float = 80 * KPH  # 이 속도 이상은 고속 값
   edge_zone: float = 0.6         # 차선 선 바깥 이 거리 안이면 대상
