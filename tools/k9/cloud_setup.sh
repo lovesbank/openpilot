@@ -18,10 +18,11 @@ cat > $B/k9.sh <<'EOS'
 B=/home/claude/K9_Cloud; SRC=/home/claude/k9v1; export K9_BASE=$B OP_ROOT=$SRC
 case "$1" in
   sync) mkdir -p $B/DRIVING_LOGS/ORIGINAL; n=0
-    for a in $(gh api repos/lovesbank/K9-Claude-Development/releases/tags/drivelogs --paginate -q '.assets[] | "\(.id)|\(.name)"'); do
+    for rid in $(gh api "repos/lovesbank/K9-Claude-Development/releases?per_page=100" --paginate -q '.[] | select(.tag_name=="drivelogs" or (.tag_name|startswith("logarchive-"))) | .id'); do   # 받은편지함 drivelogs + 보관 logarchive-NN(12-20)
+    for a in $(gh api "repos/lovesbank/K9-Claude-Development/releases/$rid/assets?per_page=100" --paginate -q '.[] | select(.state=="uploaded") | "\(.id)|\(.name)"'); do
       id=${a%%|*}; nm=${a#*|}; [ -e "$B/DRIVING_LOGS/ORIGINAL/$nm" ] && continue
       gh api -H "Accept: application/octet-stream" repos/lovesbank/K9-Claude-Development/releases/assets/$id > "$B/DRIVING_LOGS/ORIGINAL/$nm.part" && mv "$B/DRIVING_LOGS/ORIGINAL/$nm.part" "$B/DRIVING_LOGS/ORIGINAL/$nm" && n=$((n+1))
-    done; echo "새로 받은 파일 $n개";;
+    done; done; echo "새로 받은 파일 $n개";;
   update) cd $SRC && git checkout -q k9-1.0.0 && git pull -q k9 k9-1.0.0 && git log -1 --format='소스 %h %s';;
   table|anomaly|frame|optimize|can|plot|stats) exec python3 $SRC/tools/k9lab/k9extra.py "$@";;
   check) shift; exec python3 $SRC/tools/k9lab/k9check.py check "$@";;
