@@ -401,3 +401,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 비 오는 날 모드(K9RainMode): car.capnp CarState에 k9Wiper @148 추가, hyundai carstate가 이미 읽는 CGW1 안 와이퍼 스위치(INT/LOW/HIGH/MIST) 값을 넣음(메시지 추가 없음 → CAN 오류 걱정 없음). k9_rain.RainState: 3초 넘게 켜지면 비, 끈 뒤 60초 유지. 앞차 간격 시간 x1.2(carrot_functions.get_T_FOLLOW), 커브 옆 가속 한도 /1.15(carrot_man.vturn_speed, 배운 값도 같은 비율). 맑은 날 로그 51구간에서 와이퍼 신호 0(헛작동 없음), 비 오는 날 실제 값은 미확인(AUTO 위치에서 INT 신호가 켜지는지 확인 필요).
 - 앞앞차: 레이더 점은 앞차 너머에도 잡히지만(49%) 같은 점이 이어지는 시간이 짧고, 135구간에서 앞앞차 감속을 한 번도 제대로 잡지 못함(leadTwo도 없음) → 만들지 않음.
 - 시험 K9 279개 통과, check.sh 통과. 실차 미확인. 되돌리기: K9SignalPrep 0, K9RainMode 0.
+
+## G4 원본 g4-1.0.0(Scarab)과 기록 연결 (2026-12-21)
+- 진욱님 요청: "Scarab 원본을 바탕으로 하고 K9 기능만 올리는 방식".
+- 확인: k9-1.0.0은 12-19에 G4 g4-2026 be622dd를 합치면서 이미 원본 + K9 기능 구조였고, Scarab 모델 파일(driving_supercombo.onnx)·compile_modeld.py가 g4-1.0.0 f60e5ce와 똑같음.
+- g4-1.0.0(f60e5ce)을 k9-1.0.0에 합침: 충돌 없음, 바뀐 파일 0개(기록만 연결). 모델 파일이 같아 저장소 용량은 거의 늘지 않음.
+- 효과: 앞으로 G4 g4-1.0.0에 새 커밋이 올라오면 매일 밤 점검에서 `git merge`로 바로 합칠 수 있음.
+- 실차 동작 변화 없음(코드·모델 그대로). 되돌리기: 필요 없음(파일 변화 없음).
