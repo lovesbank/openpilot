@@ -348,3 +348,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 재생 결과(차가 실제로 움직이지 않는 재생): 404m 건은 NOO가 576m에서 시작, 766m 건은 1491m에서 시작. 574m 건은 카메라가 옆 차선을 못 봐서(NOLINE) 안 함, 1084m 건은 손 힘(HAND)으로 안 함.
 - 안전 확인(실선·후측방·옆 레이더·앞 간격·손 힘·분기 150m 이내 금지)은 그대로. 실차 미검증.
 - 되돌리기: 해당 줄을 `highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100 and carstate.vEgo > 60 / 3.6`로 복구 또는 K9NooMode=1.
+
+## G4 g4-2026 새 변경 4개 가져옴 (2026-12-20)
+- G4 g4-2026 3e826882(12-20 17:16)까지 새 커밋 50개 검토. K9에 쓸모 있는 4개만 cherry-pick: ac0cbfdb(proclogd 쉴 때 잠자기, CPU 부담 감소), dc4d5aa0(데이터 요금 망 NetworkMetered 판단 바로잡기), 7236134d(P에서 CANCEL 1초 눌러야 전원 꺼짐), 643a3d12(당근웹 git 도구: 얕은 복제에서 필요한 브랜치만 받기, ls-remote로 목록).
+- 643a3d12는 K9 03583915의 `git remote set-branches origin '*'` + `fetch --all` 수정과 충돌 → 원본 판으로 대체(얕은 복제에서 모든 브랜치 기록을 받아 멈추고 찌꺼기가 쌓이던 문제를 원본이 고침. 목록은 ls-remote로 전부 보임).
+- 안 가져온 것: Parallax·젯슨(젯슨 없음), AGNOS 20.8(OS 재설치, 이득 적음), 모델 속도 올리기 제한·차간 버튼(K9 로그상 ApplyModelSpeed 0, pcmCruiseGap 항상 0이라 해당 없음), 운전자 감시(DisableDM 1), BLE OBD·캐스퍼 EV·웹 블랙박스 화면(무관 또는 업로드 버튼 숨김과 겹침).
+- 시험: 관련 시험 97개 통과, check.sh 통과. 주행 제어(조향·제동) 변경 없음. 실차 미확인(웹 브랜치 목록·업데이트는 다음 사용 때 확인).
+- 되돌리기: 해당 4개 커밋 git revert.
