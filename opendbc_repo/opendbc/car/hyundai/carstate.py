@@ -854,6 +854,12 @@ class CarState(CarStateBase):
                         cp.vl["CGW2"]["CF_Gway_RLDrSw"], cp.vl["CGW2"]["CF_Gway_RRDrSw"]])
 
     ret.seatbeltUnlatched = cp.vl["CGW1"]["CF_Gway_DrvSeatBeltSw"] == 0
+    try:  # K9(12-21): 와이퍼 스위치(이미 읽는 CGW1 안 신호라 메시지 추가 없음). 비 오는 날 모드가 씀
+      w = cp.vl["CGW1"]
+      ret.k9Wiper = 3 if w["CF_Gway_WiperHighSw"] else 2 if w["CF_Gway_WiperLowSw"] else \
+                    1 if w["CF_Gway_WiperIntSw"] else 4 if w["CF_Gway_WiperMistSw"] else 0
+    except Exception:
+      ret.k9Wiper = 0
 
     if cp.ts_nanos["EMS21"]["SCR_UREA_LEVEL"] > 0:
       ret.ureaGauge = float(np.clip(cp.vl["EMS21"]["SCR_UREA_LEVEL"] / 100.0, 0.0, 1.0))

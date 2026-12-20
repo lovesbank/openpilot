@@ -402,6 +402,8 @@ class CarrotServ:
     self.k9StopObstacleMode = self._get_int_param("K9StopObstacleMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
+    # K9(12-21): 시내 교차로 200m 앞에서는 가속하지 않음(빨간불 늦게 보고 급제동 줄이기). 0 끔, 1 켬
+    self.k9SignalPrep = self._get_int_param("K9SignalPrep", 0)
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
     self.is_metric = self.params.get_bool("IsMetric")
@@ -1666,6 +1668,40 @@ class CarrotServ:
       latch[2] = True
     return latch[2]
 
+  def _k9_signal_hold(self, sm, v_kph, controlled_access, now):
+    """K9SignalPrep: 시내(제한 70 이하, 자동차전용도로 아님)에서 교차로가 200m 안이면(티맵 좌·우회전 안내,
+    티맵 차로 그림 지점) 그 순간 속도(+2km/h, 최소 40km/h)보다 더 빨라지지 않게 함. 감속을 시키지는 않음.
+    근거: 빨간불 급제동 3번 모두 카메라가 정지선을 100~120m 앞에서야 봄, 그중 1번은 교차로 앞에서 가속 중이었음.
+    20초가 지나거나 교차로가 200m 밖이 되면 풂."""
+    try:
+      lim = int(getattr(self, "nRoadLimitSpeed", 0) or 0)
+      if getattr(self, "k9SignalPrep", 0) <= 0 or controlled_access or lim > 70 or v_kph < 20:
+        self._k9_sig_hold = None
+        return 250
+      ds = []
+      if self.xTurnInfo in (1, 2) and self.xDistToTurn > 0:
+        ds.append(float(self.xDistToTurn))
+      if sm.alive['carrotNavi']:
+        lane = sm['carrotNavi'].laneCurrent
+        if lane.visible and lane.distanceM > 0:
+          ds.append(float(lane.distanceM))
+      d = min(ds) if ds else 1e9
+      hold = getattr(self, "_k9_sig_hold", None)
+      if d > 200:
+        self._k9_sig_hold = None
+        return 250
+      if hold is not None and now - self._k9_sig_t > 20.0 and d <= getattr(self, "_k9_sig_d", d) + 50:
+        self._k9_sig_d = d
+        return 250   # 같은 교차로에서 20초 넘게 붙잡지 않음(정체·신호 대기 뒤 출발)
+      if hold is None or d > getattr(self, "_k9_sig_d", d) + 50:
+        self._k9_sig_hold = max(v_kph + 2.0, 40.0)
+        self._k9_sig_t = now
+      self._k9_sig_d = d
+      return self._k9_sig_hold
+    except Exception:
+      self._k9_sig_hold = None
+      return 250
+
   def _k9_exit_mem_speed(self, side, dist_to_turn):
     """기억한 나들목이면 (목표 속도, 열리는 거리). 저장 자료는 5초에 한 번만 다시 읽는다(부하 없음)."""
     try:
@@ -2297,6 +2333,8 @@ class CarrotServ:
     except Exception:
       k9_stop_speed = 250
 
+    k9_sig_speed = self._k9_signal_hold(sm, v_ego_kph, atc_controlled_access, now)
+
     atc_mode = self.vehicleNaviAtcMode if self._use_vehicle_navi_atc_settings() else self.autoTurnControl
     if atc_mode not in [2, 3]:    # auto turn speed control
       atc_desired = atc_desired_next = 250
@@ -2318,6 +2356,7 @@ class CarrotServ:
       (atc_desired, atc_source),
       (k9_gap_speed, "k9gap"),
       (k9_stop_speed, "k9stop"),
+      (k9_sig_speed, "k9sig"),
       (atc_desired_next, "atc2"),
       (sdi_speed, sdi_source),
       (vehicle_section_zone_speed, "hda_section"),

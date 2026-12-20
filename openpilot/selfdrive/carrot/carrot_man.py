@@ -1327,7 +1327,23 @@ class CarrotMan:
 
   def vturn_speed(self, CS, sm):
     k9_budget_fn = self._k9_curve_learn(CS, sm)
-    result = curve_speed(sm['modelV2'], CS.vEgo, self.autoCurveSpeedFactor,
+    curve_factor = self.autoCurveSpeedFactor
+    try:  # K9(12-21) 비 오는 날 모드(K9RainMode): 커브 옆 방향 가속 한도를 낮춤
+      if getattr(self, 'k9_rain', None) is None:
+        from openpilot.selfdrive.carrot.k9_rain import RainState
+        self.k9_rain = RainState()
+      rain = self.k9_rain.update(max(0.0, min(0.5, time.monotonic() - getattr(self, '_k9_rain_t', time.monotonic()))),
+                                 getattr(CS, 'k9Wiper', 0))
+      self._k9_rain_t = time.monotonic()
+      if rain and self.params.get_int("K9RainMode") > 0:
+        from openpilot.selfdrive.carrot.k9_rain import CURVE_FACTOR
+        curve_factor = curve_factor * CURVE_FACTOR
+        if k9_budget_fn is not None:   # 배운 값도 같은 비율로 낮춤
+          learned_fn = k9_budget_fn
+          k9_budget_fn = lambda c: (lambda b: b / CURVE_FACTOR if b is not None else None)(learned_fn(c))
+    except Exception:
+      pass
+    result = curve_speed(sm['modelV2'], CS.vEgo, curve_factor,
                          self.carrot_serv.autoCurveSpeedLowerLimit,
                          speed_ratio=CS.vCluRatio, a_ego=CS.aEgo,
                          highway_floor_kph=(getattr(self.carrot_serv, 'k9HighwayRampMin', 0)

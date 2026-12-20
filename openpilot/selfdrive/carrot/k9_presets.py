@@ -148,6 +148,11 @@ PRESETS = [
     "K9NooNavi": 1,
     "K9OvertakeBusBlock": 1,
   }),
+  # 21: 2026-12-21 진욱님 선택("켜서 올림"): 시내 교차로 앞 가속 안 하기 + 비 오는 날 모드.
+  (21, {
+    "K9SignalPrep": 1,
+    "K9RainMode": 1,
+  }),
 ]
 
 
