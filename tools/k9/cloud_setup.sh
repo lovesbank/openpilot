@@ -30,9 +30,7 @@ case "$1" in
     (cd /home/claude && tar --exclude='*.npz' -czf $W/r/work/k9cloud-work-$D.tar.gz K9_Cloud/k9.sh K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null)
     ls -t $W/r/work/*.tar.gz | tail -n +4 | xargs -r git -C $W/r rm -q   # 최근 3개만
     (cd $W/r && git add -A && git -c user.name=lovesbank -c user.email=lovesbank@users.noreply.github.com commit -qm "backup $D" && git push -q origin cloud-backup) && echo "작업 백업 완료 $D"
-    L=/home/claude/k9restore/logs; [ -e $L/.git ] || git clone -q --depth 1 -b cloud-logs https://github.com/lovesbank/K9-Claude-Development $L || exit 1; n=0
-    for f in $B/DRIVING_LOGS/ORIGINAL/*rlog*; do [ -e "$L/ORIGINAL/$(basename $f)" ] || { cp -L "$f" $L/ORIGINAL/; n=$((n+1)); }; done
-    (cd $L && git add -A && git -c user.name=lovesbank -c user.email=lovesbank@users.noreply.github.com commit -qm "logs $D" && git push -q origin cloud-logs) >/dev/null 2>&1; echo "로그 백업 새로 $n개";;
+    echo "로그는 cloud-logs에 더 올리지 않음(12-20 진욱님 지시: 지워도 용량이 안 주는 일반 저장 대신 릴리스 사용). 로그 원본은 노트북·릴리스 drivelogs";;
   *) exec python3 $SRC/tools/k9lab/k9lab.py "$@";;
 esac
 EOS
