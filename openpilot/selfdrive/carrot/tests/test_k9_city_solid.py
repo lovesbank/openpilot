@@ -106,3 +106,59 @@ def test_navi_overrides_left_evidence_and_blocks():
   o.k9_live_tracks = N(points=[lead(60, 3.0, -40)])
   o.k9_navi_lane = _lane(3, [8, 8, 16], [8, 8, 0], [0, 0, 2])
   assert not call(o, left=True)      # 마주 오는 차 있으면 티맵 안내가 있어도 안 넘음
+
+
+# --- 시내 미리 줄 서기(K9CityLanePrep) ---
+from openpilot.selfdrive.controls.lib.desire_helper import k9_navi_lane_prep, DT_MDL
+
+
+def test_prep_side_from_lane_guidance():
+  assert k9_navi_lane_prep(_lane(3, [8, 8, 32], [8, 8, 0], [0, 0, 0])) == 'L'   # 우회전 전용에 갇힘 → 왼쪽
+  assert k9_navi_lane_prep(_lane(1, [2, 8, 8, 40], [0, 8, 8, 8], [0, 0, 0, 0])) == 'R'
+  assert k9_navi_lane_prep(_lane(2, [8, 8, 8], [8, 8, 8], [0, 0, 0x80])) is None  # 지금 차로도 경로 차로면 그대로
+  assert k9_navi_lane_prep(_lane(2, [8, 8, 8], [0x8, 0, 0], [0x40, 0, 0])) is None  # 버스차로뿐이면 안 옮김
+  assert k9_navi_lane_prep(None) is None
+
+
+def _prep_obj(lane, dist=300):
+  lane.distanceM = dist
+  return N(k9CityLanePrep=1, k9AtcTurnStartDist=700, k9_navi_lane=lane, atc_done_type="",
+           _k9_prep_side=None, _k9_prep_t=0.0, _k9_prep_done_lane=None,
+           _k9_prep_reset=lambda: "")
+
+
+def _prep(o, atc="straight", lim=50, v=40, frames=1):
+  cm = N(atcType=atc, nRoadLimitSpeed=lim)
+  r = ""
+  o._k9_prep_reset = lambda: DesireHelper._k9_prep_reset(o)
+  for _ in range(frames):
+    r = DesireHelper._k9_city_lane_prep(o, cm, v / 3.6)
+  return r
+
+
+def test_prep_waits_3s_then_requests_atc():
+  o = _prep_obj(_lane(3, [8, 8, 32], [8, 8, 0], [0, 0, 0]))
+  assert _prep(o, frames=int(2.0 / DT_MDL)) == ""
+  assert _prep(o, frames=int(1.5 / DT_MDL)) == "atc left"
+
+
+def test_prep_blocked_cases():
+  lane = _lane(3, [8, 8, 32], [8, 8, 0], [0, 0, 0])
+  n = int(4 / DT_MDL)
+  assert _prep(_prep_obj(lane), atc="turn right", frames=n) == ""   # 이미 회전 안내 중이면 원래 ATC
+  assert _prep(_prep_obj(lane), lim=80, frames=n) == ""             # 시내 아님
+  assert _prep(_prep_obj(lane, dist=1500), frames=n) == ""          # 안내 지점이 너무 멀다
+  assert _prep(_prep_obj(lane, dist=30), frames=n) == ""            # 교차로 바로 앞
+  o = _prep_obj(lane); o.k9CityLanePrep = 0
+  assert _prep(o, frames=n) == ""
+
+
+def test_prep_repeats_after_lane_number_changes():
+  lane = _lane(3, [8, 8, 32, 32], [8, 0, 0, 0], [0, 0, 0, 0])
+  o = _prep_obj(lane)
+  assert _prep(o, frames=int(3.5 / DT_MDL)) == "atc left"
+  o.atc_done_type = "atc left"           # 한 차로 옮김 끝
+  _prep(o)
+  lane.currentLane = 2                   # 티맵 차로 번호가 바뀜(아직 경로 차로 아님)
+  _prep(o)
+  assert o.atc_done_type == ""           # 다시 옮기기 허용

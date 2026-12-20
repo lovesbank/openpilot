@@ -92,6 +92,41 @@ def k9_navi_lane_verdict(lane, left):
   except Exception:
     return None
 
+
+K9_PREP_STABLE_S = 3.0   # 티맵 안내가 3초 넘게 같아야 시작(로그에 2~4초 깜빡 바뀌는 안내가 많음)
+K9_PREP_MAX_DIST = 700   # 안내 지점까지 이 거리 안(K9AtcTurnStartDist가 있으면 그 값)
+K9_PREP_MIN_DIST = 50    # 교차로 바로 앞(50m 안)에서는 새로 시작하지 않음(로그에 9·20m 앞 요청이 있었음)
+
+
+def k9_navi_lane_prep(lane):
+  """직진 경로인데 지금 차로가 경로에 안 맞을 때(예: 우회전 전용 차로에 갇힘) 옮길 쪽.
+  반환 'L'/'R'/None. 지금 차로가 경로에 맞으면 None(추천 차로로 옮기기만을 위해 움직이지 않음)."""
+  try:
+    if lane is None or not bool(lane.visible):
+      return None
+    n, cur = int(lane.count), int(lane.currentLane)
+    avail = [int(v) for v in lane.available]
+    if not 1 <= n <= 16 or not 1 <= cur <= n or len(avail) < n:
+      return None
+    turn = [int(v) for v in lane.turnInfo]
+    etc = [int(v) for v in lane.etcInfo]
+    def ok(i):
+      a = avail[i - 1]
+      t = turn[i - 1] if i - 1 < len(turn) else 0
+      e = etc[i - 1] if i - 1 < len(etc) else 0
+      return 0 < a <= 0x3f and not a & ~t and not e & K9_NAVI_BUS
+    if ok(cur):
+      return None
+    left = [cur - i for i in range(1, cur) if ok(i)]
+    right = [i - cur for i in range(cur + 1, n + 1) if ok(i)]
+    if not left and not right:
+      return None
+    if left and (not right or min(left) <= min(right)):
+      return 'L'
+    return 'R'
+  except Exception:
+    return None
+
 class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
                kick_supported=False):
@@ -243,6 +278,10 @@ class DesireHelper:
     self._k9_mv_prev_lc = None
     self._k9_city_left_traffic_t = 0.0   # K9(12-20) 왼쪽 차로 같은 방향 차를 본 기억(초)
     self._k9_city_solid = False
+    self._k9_prep_side = None     # K9(12-20) 시내 미리 줄 서기: 옮길 쪽('L'/'R')
+    self._k9_prep_t = 0.0         # 같은 안내가 이어진 시간
+    self._k9_prep_type = ""       # ATC 지시 대신 쓰는 값('atc left'/'atc right')
+    self._k9_prep_done_lane = None
 
     # misc
     self.prev_desire_enabled = False
@@ -302,6 +341,14 @@ class DesireHelper:
         self.k9CitySolidCross = self.params.get_int("K9CitySolidCross")
       except Exception:
         self.k9CitySolidCross = 0
+      try:
+        self.k9CityLanePrep = self.params.get_int("K9CityLanePrep")
+      except Exception:
+        self.k9CityLanePrep = 0
+      try:
+        self.k9AtcTurnStartDist = self.params.get_int("K9AtcTurnStartDist")
+      except Exception:
+        self.k9AtcTurnStartDist = 0
       try:
         self.k9ExitHugMode = self.params.get_int("K9ExitHugMode")
         self.k9ForkLateCut = self.params.get_int("K9ForkLateCut")
@@ -485,7 +532,7 @@ class DesireHelper:
     return blocked and self._into_exit_lane(cs, side)
 
   def _update_atc_blinker(self, carrotMan, driver_blinker_state, remote=None):
-    atc_type = carrotMan.atcType
+    atc_type = self._k9_prep_type or carrotMan.atcType   # K9: 시내 미리 줄 서기가 있으면 그 지시를 씀
     atc_blinker_state = BLINKER_NONE
 
     # K9: 끝난 ATC 지시는 다른 지시로 바뀌면 해제("fork right" ↔ "fork right prepare"는 같은 지시)
@@ -770,7 +817,7 @@ class DesireHelper:
         'indicator_driver_busy': signal_driver_busy,
         'driver_override': bool(stalk_press or opposite_torque or (owned_signal and signal_driver_busy)),
         'other_request': bool(remote or self.desire_disable_count or self.turn_desire_state or self.turn_direction != TurnDirection.none or
-                              carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare') or
+                              carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare') or bool(self._k9_prep_type) or
                               (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last)),
       }
       for side_name, side_value in (('left', self.left), ('right', self.right)):
@@ -804,6 +851,7 @@ class DesireHelper:
       # 기존 '원격 차선변경 요청'과 같은 경로로 넣는다. 옆 차·사각지대·차선 종류 확인은 그 경로가 다시 한다.
       remote = k9_noo_remote
       self._k9_noo_frames = int(1.0 / DT_MDL)
+    self._k9_prep_type = self._k9_city_lane_prep(carrotMan, v_ego)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
     confirmed_driver = bool(lever or physical_stalk_press or
@@ -1337,6 +1385,8 @@ class DesireHelper:
       k9_parts.append(self.k9_noo.log)
     if self._k9_city_solid and self.lane_change_state != LaneChangeState.off:
       k9_parts.append("K9CITY:SOLID")   # 시내 실선 넘기 조건으로 차로 옮기는 중
+    if self._k9_prep_type:
+      k9_parts.append(f"K9CITY:PREP:{self._k9_prep_side}")   # 직진 경로인데 지금 차로가 경로에 안 맞아 미리 옮기는 중
     if self.k9NooMode >= 2 and self.k9_noo.notice:
       k9_parts.append(f"K9NOOP:{self.k9_noo.side}")   # 화면 예고용
     if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
@@ -1517,6 +1567,46 @@ class DesireHelper:
     if hit:
       self._k9_mem_log_frames = max(self._k9_mem_log_frames, 2)
     return False
+
+  def _k9_city_lane_prep(self, carrotMan, v_ego):
+    """K9CityLanePrep(0 끔, 1 켬): 시내(제한 70 이하, 시속 70 미만) 직진 경로에서 티맵 차로 안내상 지금 차로가
+    경로에 안 맞으면(회전 전용 차로 등) 'atc left/right' 지시를 만들어 기존 ATC 차로 옮기기 경로로 보냄.
+    안내가 3초 넘게 같고, 안내 지점이 50m~K9AtcTurnStartDist(없으면 700m)일 때만. 실선·후측방·옆 차 확인은 기존 그대로."""
+    try:
+      if getattr(self, "k9CityLanePrep", 0) <= 0:
+        return self._k9_prep_reset()
+      atc = str(getattr(carrotMan, "atcType", ""))
+      if atc not in ('', 'none', 'none prepare', 'straight', 'straight prepare'):
+        return self._k9_prep_reset()
+      lim = int(getattr(carrotMan, "nRoadLimitSpeed", 0) or 0)
+      if lim > 70 or v_ego >= 70 / 3.6:
+        return self._k9_prep_reset()
+      lane = getattr(self, "k9_navi_lane", None)
+      side = k9_navi_lane_prep(lane)
+      max_d = getattr(self, "k9AtcTurnStartDist", 0) or K9_PREP_MAX_DIST
+      if side is None or not K9_PREP_MIN_DIST <= int(lane.distanceM) <= max_d:
+        return self._k9_prep_reset()
+      if side != self._k9_prep_side:
+        self._k9_prep_side, self._k9_prep_t, self._k9_prep_done_lane = side, 0.0, None
+      self._k9_prep_t += DT_MDL
+      if self._k9_prep_t < K9_PREP_STABLE_S:
+        return ""
+      typ = "atc left" if side == 'L' else "atc right"
+      # 한 차로 옮긴 뒤 아직 경로 차로가 아니면(차로 번호가 바뀌었으면) 한 번 더
+      if self.atc_done_type == typ:
+        cur = int(lane.currentLane)
+        if self._k9_prep_done_lane is None:
+          self._k9_prep_done_lane = cur
+        elif cur != self._k9_prep_done_lane:
+          self.atc_done_type = ""
+          self._k9_prep_done_lane = None
+      return typ
+    except Exception:
+      return self._k9_prep_reset()
+
+  def _k9_prep_reset(self):
+    self._k9_prep_side, self._k9_prep_t, self._k9_prep_done_lane = None, 0.0, None
+    return ""
 
   def _k9_city_solid_ok(self, carstate, carrotMan, radarState, side, target_left, v_ego):
     """K9CitySolidCross(0 끔, 1 켬): 시내에서 경로 따라 차로를 옮길 때 실선이어도 넘어가도 되는지.
