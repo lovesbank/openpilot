@@ -29,7 +29,8 @@ from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudg
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
-from openpilot.selfdrive.carrot.k9_noo import NooObserver  # K9
+from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic  # K9
+from openpilot.selfdrive.carrot.k9_noo_moves import NooMoves  # K9(12-20) 분기 쪽 차로 옮긴 곳 기억
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
@@ -196,6 +197,8 @@ class DesireHelper:
     self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
     self.k9NooMode = 0
     self.k9_noo = NooObserver()
+    self._k9_mv = None   # K9(12-20) 차로 옮긴 곳 기억(처음 쓸 때 불러옴)
+    self._k9_mv_prev_lc = None
 
     # misc
     self.prev_desire_enabled = False
@@ -1343,22 +1346,56 @@ class DesireHelper:
         return None
       left = "left" in atc_type
       side = self.left if left else self.right
+      dist = float(getattr(carrotMan, "xDistToTurn", 0) or 0)
+      traffic = side_traffic(radarState.leadsLeft if left else radarState.leadsRight, left)
+      learned_here = self._k9_noo_moves(carrotMan, carstate, left, dist, atc_type)
       # K9(12-20): 도로 제한속도 조건 없앰(자동차전용도로·시내 분기 포함), 시속 30 이상이면 판단. 막힐 때 진출 놓침 방지
       highway = carstate.vEgo > 30 / 3.6
       bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
       running = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
-      noo.update(DT_MDL, atc_type, float(getattr(carrotMan, "xDistToTurn", 0) or 0), highway, bool(lateral_active), running,
+      noo.update(DT_MDL, atc_type, dist, highway, bool(lateral_active), running,
                  bool(earlier_exit), self._is_last_lane(side), int(side.lane_line_info_raw), int(side.lane_exist_count.counter),
                  bool(side.lane_available and side.lane_change_available), bsd, int(side.bsd_hold_counter),
                  bool(side.side_object_detected), bool(target_front_clear(radarState, left=left)),
                  bool(carstate.steeringPressed or abs(carstate.steeringAngleDeg) > 15.0 or
-                      getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker))
+                      getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker),
+                 traffic=traffic, learned_here=learned_here)
       if self.k9NooMode >= 2 and noo.start and self.lane_change_state == LaneChangeState.off:
         return 'laneLeft' if left else 'laneRight'
     except Exception:
       noo.log = ""
       noo.notice = False
     return None
+
+  def _k9_noo_moves(self, carrotMan, carstate, left, dist, atc_type):
+    """K9(12-20) 분기 쪽으로 차선변경을 끝까지 마친 곳을 GPS로 배우고, 지금 그 근처면 저장된 남은 거리를 돌려준다(아니면 0).
+    배우기는 진욱님 손 차선변경·NOO·ATC 모두. 쓰임은 NOO의 '옆 차로 줄 못 봄' 대신 증거뿐. 실패해도 주행에 영향 없음."""
+    try:
+      if self._k9_mv is None:
+        try:
+          data = self.params.get("K9NooMoveData")
+          data = data.decode() if isinstance(data, bytes) else (data or "")
+        except Exception:
+          data = ""
+        self._k9_mv = NooMoves(data)
+      mv = self._k9_mv
+      side = 'L' if left else 'R'
+      lat, lon = float(getattr(carrotMan, "xPosLat", 0.0)), float(getattr(carrotMan, "xPosLon", 0.0))
+      hdg = float(getattr(carrotMan, "xPosAngle", 0.0))
+      lc, prev = self.lane_change_state, self._k9_mv_prev_lc
+      want = LaneChangeDirection.left if left else LaneChangeDirection.right
+      if lc == LaneChangeState.laneChangeStarting and prev != LaneChangeState.laneChangeStarting:
+        if self.lane_change_direction == want and carstate.vEgo > 30 / 3.6 and not atc_type.endswith(" canceled"):
+          mv.note_start(lat, lon, hdg, side, dist)
+      elif prev == LaneChangeState.laneChangeFinishing and lc in (LaneChangeState.off, LaneChangeState.preLaneChange):
+        if mv.note_end(True):
+          self.params.put_nonblocking("K9NooMoveData", mv.dumps())   # 새로 배웠을 때만 한 번 저장
+      elif prev == LaneChangeState.laneChangeStarting and lc in (LaneChangeState.off, LaneChangeState.preLaneChange):
+        mv.note_end(False)   # 시작했다가 취소됨: 배우지 않음
+      self._k9_mv_prev_lc = lc
+      return mv.here(lat, lon, hdg, side, dist)
+    except Exception:
+      return 0.0
 
   @staticmethod
   def _k9_exit_far_gap(modeldata, right):

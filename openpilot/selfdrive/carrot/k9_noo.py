@@ -13,6 +13,24 @@ COOLDOWN_NEAR_S = 6.0  # K9(12-19): 분기 1km 안이면 다음 차로로 더 �
 NEAR_DIST_M = 1000.0
 MIN_DIST_M = 150.0    # 분기가 이보다 가까우면 새로 시작하지 않음
 TYPES = ("fork left", "fork right", "atc left", "atc right")
+# K9(12-20): 옆 차로에 '달리는 차'가 있었다면 차로가 있다는 증거로 쓴다(새 모델은 옆 차로 바깥 줄을 깜빡이듯 잡아 NOLINE이 잦음).
+# 갓길·가드레일 물체는 멈춰 있으므로 시속 30 넘게 달리는 물체만 인정. 실선·후측방·옆 차·앞 간격 확인은 그대로.
+TRAFFIC_HOLD_S = 6.0         # 마지막으로 본 뒤 이만큼은 '차로 있음'으로 기억
+TRAFFIC_MIN_V = 30 / 3.6     # m/s
+TRAFFIC_Y = (2.0, 5.5)       # 옆 차로 중심 범위(m, 내 차 기준 좌우 거리)
+TRAFFIC_D = (-20.0, 120.0)   # 앞뒤 거리 범위(m)
+
+
+def side_traffic(objects, left):
+  """레이더 옆 목록(leadsLeft/leadsRight)에 같은 방향으로 달리는 옆 차로 차가 있는지. 자료가 이상하면 False."""
+  try:
+    for o in objects:
+      y = float(o.yRel) if left else -float(o.yRel)
+      if TRAFFIC_Y[0] <= y <= TRAFFIC_Y[1] and TRAFFIC_D[0] <= float(o.dRel) <= TRAFFIC_D[1] and float(o.vLead) > TRAFFIC_MIN_V:
+        return True
+  except Exception:
+    return False
+  return False
 
 
 class NooObserver:
@@ -23,19 +41,24 @@ class NooObserver:
     self.side = ""
     self.start = False     # 이번 주기에 시작 요청(모드 2에서만 사용)
     self.notice = False    # 화면 예고 중
+    self.traffic_t = 0.0   # 옆 차로 달리는 차를 본 기억(초)
 
   def update(self, dt, atc_type, dist, highway, lateral_active, lane_change_running, earlier_exit,
-             is_last_lane, line_raw, lane_seen_frames, side_available, bsd, bsd_hold, side_object, front_clear, hand):
+             is_last_lane, line_raw, lane_seen_frames, side_available, bsd, bsd_hold, side_object, front_clear, hand,
+             traffic=False, learned_here=0.0):
     """돌려주는 값: 기록 문자열("" = 해당 없음). 형식 K9NOO:<L|R>:<남은거리>:<GO|OK|사유>"""
     self.log = ""
     self.start = False
     self.notice = False
     self.cool_t = max(0.0, self.cool_t - dt)
+    self.traffic_t = TRAFFIC_HOLD_S if traffic else max(0.0, self.traffic_t - dt)
     base = atc_type[:-len(" prepare")] if atc_type.endswith(" prepare") else atc_type
     if base not in TYPES or atc_type.endswith(" canceled") or not highway or not lateral_active or not (0 < dist <= MAX_DIST_M):
       self.ok_t = 0.0
       return ""
     side = 'L' if base in ("fork left", "atc left") else 'R'
+    if side != self.side:
+      self.traffic_t = TRAFFIC_HOLD_S if traffic else 0.0
     self.side = side
     if is_last_lane:
       reason = "LAST"       # 이미 그쪽 끝 차로: 옮길 필요 없음
@@ -51,8 +74,8 @@ class NooObserver:
       reason = "HAND"       # 운전자가 핸들을 잡고 힘을 줌
     elif line_raw != 0:
       reason = "SOLID"      # 차량 카메라가 실선으로 읽음
-    elif lane_seen_frames < 20:
-      reason = "NOLINE"     # 콤마 카메라가 옆 차로 줄을 1초 이상 보지 못함
+    elif lane_seen_frames < 20 and self.traffic_t <= 0 and learned_here <= 0:
+      reason = "NOLINE"     # 옆 차로 줄을 1초 이상 보지 못했고, 최근 6초 안에 옆 차로를 달리는 차도 없었고, 지난번 옮긴 곳도 아님
     elif not side_available:
       reason = "NOLANE"
     elif bsd or bsd_hold > 0:
@@ -74,5 +97,5 @@ class NooObserver:
       self.notice = True
     if reason == "LAST":
       return ""
-    self.log = f"K9NOO:{side}:{int(dist)}:{reason}"
+    self.log = f"K9NOO:{side}:{int(dist)}:{reason}" + (":T" if self.traffic_t > 0 else "") + (f":M{int(learned_here)}" if learned_here > 0 else "")
     return self.log
