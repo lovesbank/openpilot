@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
 # K9: 기본 내장 모델(cd210 자리)은 Scarab을 예전 k9-1.0.0 방식(modeld 직접 실행)으로 돌린다. 'scarab'은 G4 새 분리 실행 방식(선택)
-INTERNAL = {'cd210': 'k9-scarab', 'scarab': 'k9-scarab (분리 실행)'}  # 표시 이름만(진욱님 12-21)
+# K9(12-21 진욱님): 당근 K-model Nav(콤마 k-model, 내비 안내 입력) 선택 항목 추가. 기본값은 그대로 k9-scarab
+INTERNAL = {'cd210': 'k9-scarab', 'scarab': 'k9-scarab (분리 실행)', 'k-model': 'K-model Nav (시험)'}  # 표시 이름만
 INTERNAL_DEFAULT = 'cd210'
 
 
@@ -115,7 +116,7 @@ def internal_failed():
   # Never retry a failed worker on every modeld restart during this boot.
   path = storage() / 'boot-selection.json'
   boot = read_json(path)
-  if boot.get('boot') == boot_id() and boot.get('internal') == 'scarab':
+  if boot.get('boot') == boot_id() and boot.get('internal') in ('scarab', 'k-model'):
     atomic_json(path, {**boot, 'internal': 'cd210', 'internal_failed': True})
 
 
