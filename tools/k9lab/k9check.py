@@ -35,6 +35,7 @@ def seg_pass(path):
   lists = collections.defaultdict(list)
   cs = cc = lp = None; prev_lat = False; prev_f = False; prev_lc = None
   curve = None; exit_watch = 0.0; t_last = None
+  noo_start_t = None; noo_lc_watch = 0.0
   for w, e in K.events(path):
     t = e.logMonoTime * 1e-9
     if w == 'initData':
@@ -60,6 +61,18 @@ def seg_pass(path):
       if prev_lat and not lat and v > 30 / 3.6 and not cs.steeringPressed and not cs.brakePressed: r['drop'] += 1
       prev_lat = lat
       lc = str(m.meta.laneChangeState)
+      # NOO(분기 전 미리 차로 옮기기): desireLog의 K9NOO:<L|R>:<남은거리>:<사유>
+      for part in str(_g(m.meta, 'desireLog', '') or '').split(' |')[1:]:
+        if part.startswith('K9NOO:'):
+          f = part.split(':')
+          if len(f) >= 4:
+            r['noo_' + f[3]] += 1
+            if f[3] == 'START':
+              lists['noo_start_m'].append(int(f[2]) if f[2].isdigit() else -1); noo_lc_watch = 3.0; noo_start_t = t
+      if noo_lc_watch > 0:
+        noo_lc_watch -= dt
+        if lc == 'laneChangeStarting': r['noo_lc'] += 1; noo_lc_watch = 0.0
+      if noo_start_t is not None and t - noo_start_t < 12.0 and lc != 'off' and cs.steeringPressed: r['noo_hand'] += 1; noo_start_t = None
       if prev_lc is not None and lc != prev_lc and lc == 'laneChangeStarting': r['lc'] += 1
       prev_lc = lc
       # 차선 중앙 학습 보정(새 소프트웨어에만 있는 값)
@@ -143,6 +156,9 @@ def build(route, segs, turns):
     '70도 이상 회전': len(T90),
     '회전 핸들 최대각 중앙(도)': _med([t['angmax'] for t in T90]), '회전 추종 중앙(1=목표만큼)': _med([t['track'] for t in T90 if t['track'] is not None]),
     '회전 중 손 개입 비율 중앙': _med([t['hand'] for t in T90]),
+    'NOO 시작(회)·시작 거리(m)': (C['noo_START'], sorted(L['noo_start_m'], reverse=True)[:10]),
+    'NOO 시작 뒤 3초 안 실제 차선변경': C['noo_lc'], 'NOO 차선변경 중 운전자 핸들 개입': C['noo_hand'],
+    'NOO 판단 프레임(사유별)': {k[4:]: v for k, v in sorted(C.items()) if k.startswith('noo_') and k[4:].isupper()},
     '나들목 기억 수(시작→끝)': (_count_exit(first['exitmem']), _count_exit(last['exitmem'])),
     '커브 학습 자료(시작→끝)': (_count_curve(first['curvelearn']), _count_curve(last['curvelearn'])),
     '최고 온도': max(s['c'].get('tmax', 0) for s in segs), '최고 CPU(%)': max(s['c'].get('cpu', 0) for s in segs),
@@ -159,6 +175,7 @@ def to_md(o):
     lines.append(f'| {k} | {v} |')
   lines += ['', '- 숫자는 이전 주행과 비교용. 지난 로그 재생 결과가 아니라 실제 주행 기록에서 잰 값.',
             '- 커브 안쪽 붙기: 차로 중앙에서 커브 안쪽으로 치우친 거리. 차선 중앙 보정이 잘 되면 0에 가까워져야 함.',
+            '- NOO 사유: GO 예고, START 시작, COOL 다음 차로 대기, NEAR 분기 150m 안, LC 차선변경 중, HAND 운전자 핸들·깜빡이, SOLID 실선, NOLINE 옆 차로 바깥 줄 못 봄, NOLANE 옆 차로 없음, BSD 후측방, SIDE 옆 물체, FRONT 옆 차로 앞 간격 부족.',
             '- 감속 중 악셀 끼어듦: 차가 커브에서 감속하려 할 때 운전자가 악셀을 밟은 커브 수(커브 감속이 과하다는 신호).']
   return '\n'.join(lines)
 
