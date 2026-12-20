@@ -1648,7 +1648,8 @@ class DesireHelper:
     - 티맵이 버스전용차로를 안내 중이면 넘지 않음(K9 카메라는 선 색을 모름)
     - 옮길 쪽에 차로나 도로 폭이 있고, 옆 물체·후측방·앞 간격 확인 통과
     - 왼쪽: 중앙선일 수 있어 레이더 전체 물체에 마주 오는 차가 없고, 최근 6초 안에 왼쪽 차로를 같은 방향으로 달린 차가 있었거나
-            전에 그곳에서 차로를 옮긴 기억(K9NooMoveData)이 있거나 티맵이 왼쪽을 같은 방향 경로 차로로 안내할 때만
+            전에 그곳에서 차로를 옮긴 기억(K9NooMoveData)이 있을 때만(티맵 안내만으로는 안 넘음)
+    - 자동차전용도로·분기(fork)는 제외, 오른쪽은 옆 차로가 보이거나 티맵이 경로 차로라 할 때만
     - 티맵 차로 안내가 있으면: 옮길 차로가 경로 차로이고 버스차로 표시가 없을 때만 넘음(안내가 없으면 위 규칙만)
     실패하면 False(원래대로 실선에서 멈춤)."""
     try:
@@ -1661,6 +1662,9 @@ class DesireHelper:
         return False
       if "버스" in str(getattr(carrotMan, "szSdiDescr", "")):
         return False
+      # 교차검증(12-21): 자동차전용도로·분기(고어 실선)는 제외, 시내 좌·우회전 차로 옮기기만
+      if DesireHelper._controlled_access_road(carstate) or str(getattr(self, "atc_type", "")).startswith("fork"):
+        return False
       if not (side.lane_available or side.edge_available) or side.side_object_detected or side.bsd_hold_counter > 0:
         return False
       if bool(carstate.leftBlindspot if target_left else carstate.rightBlindspot):
@@ -1669,6 +1673,9 @@ class DesireHelper:
         return False
       navi = k9_navi_lane_verdict(getattr(self, "k9_navi_lane", None), target_left)
       if navi is False:
+        return False
+      # 교차검증(12-21): 오른쪽은 도로 가장자리 폭만으로는 안 넘음(갓길·정차대) → 옆 차로가 보이거나 티맵이 경로 차로라 할 때만
+      if not target_left and not side.lane_available and navi is not True:
         return False
       if target_left:
         lt = self.k9_live_tracks
@@ -1683,7 +1690,8 @@ class DesireHelper:
           lat, lon = float(getattr(carrotMan, "xPosLat", 0.0)), float(getattr(carrotMan, "xPosLon", 0.0))
           remembered = self._k9_mv.here(lat, lon, float(getattr(carrotMan, "xPosAngle", 0.0)), 'L',
                                         float(getattr(carrotMan, "xDistToTurn", 0) or 0)) > 0
-        if self._k9_city_left_traffic_t <= 0 and not remembered and navi is not True:
+        # 교차검증(12-21): 티맵 차로 번호는 가끔 틀려 중앙선 근거로 쓰지 않음(막는 데만 씀) → 같은 방향 옆 차나 옮긴 기억이 있어야 함
+        if self._k9_city_left_traffic_t <= 0 and not remembered:
           return False
       return True
     except Exception:
