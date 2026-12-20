@@ -341,3 +341,10 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 로그 화면: '선택 업로드'·'G4 server upload' 버튼, 구간 메뉴의 '로그 업로드'·'G4 server upload', 재생 화면의 보내기 버튼을 숨김(src/features/logs/dashcam.js·runtime.js와 빌드본 js/generated/logs.js 같이 수정)
 - 서버 쪽은 이미 12-17부터 막혀 있음(k9_privacy BLOCK_MANUAL_REPORTS → web_upload.create_web_upload_session이 'K9: external upload disabled'). 이번엔 화면에서도 안 보이게
 - 리플레이·재생·rlog/qlog/qcamera 내려받기(휴대폰으로)는 그대로. 웹 시험(로그·업로드 관련 9개 파일) 통과
+
+## NOO 작동 조건 넓힘 (2026-12-20)
+- openpilot/selfdrive/controls/lib/desire_helper.py `_k9_noo_observe()`: 작동 조건 `제한속도 ≥100 그리고 시속 >60` → `시속 >30`(제한속도 조건 없음). 사용자 선택: 도로 제한 상관없이 전부, 시속 30 이상, 왼쪽 분기는 그대로.
+- 근거: 진출 24곳 재생에서 운전자가 직접 출구 쪽으로 옮긴 4곳(574m 제한80, 404m 제한80, 1084m 시속59, 766m 제한50)을 기존 조건이 아예 판단하지 않음.
+- 재생 결과(차가 실제로 움직이지 않는 재생): 404m 건은 NOO가 576m에서 시작, 766m 건은 1491m에서 시작. 574m 건은 카메라가 옆 차선을 못 봐서(NOLINE) 안 함, 1084m 건은 손 힘(HAND)으로 안 함.
+- 안전 확인(실선·후측방·옆 레이더·앞 간격·손 힘·분기 150m 이내 금지)은 그대로. 실차 미검증.
+- 되돌리기: 해당 줄을 `highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100 and carstate.vEgo > 60 / 3.6`로 복구 또는 K9NooMode=1.

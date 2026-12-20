@@ -1343,7 +1343,8 @@ class DesireHelper:
         return None
       left = "left" in atc_type
       side = self.left if left else self.right
-      highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100 and carstate.vEgo > 60 / 3.6
+      # K9(12-20): 도로 제한속도 조건 없앰(자동차전용도로·시내 분기 포함), 시속 30 이상이면 판단. 막힐 때 진출 놓침 방지
+      highway = carstate.vEgo > 30 / 3.6
       bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
       running = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
       noo.update(DT_MDL, atc_type, float(getattr(carrotMan, "xDistToTurn", 0) or 0), highway, bool(lateral_active), running,
