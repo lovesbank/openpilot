@@ -1,6 +1,6 @@
 # K9 작업 규칙 (클로드 코드가 시작할 때 먼저 읽는 파일)
 
-이 저장소(lovesbank/openpilot)의 `k9-1.0.0`·`k9` 브랜치는 진욱님 차 전용 CarrotPilot이다.
+이 저장소(lovesbank/openpilot)의 `k9-scarab`(주 브랜치)·`k9-1.0.0`·`k9` 브랜치는 진욱님 차 전용 CarrotPilot이다.
 클라우드(claude.ai)의 Claude와 노트북의 클로드 코드가 같이 작업한다. 이 파일과 `K9_CHANGES.md`가 둘 사이의 공통 기록이다.
 
 ## 0. 최상위 지침서
@@ -9,9 +9,10 @@
 ## 1. 차와 환경
 - 차: 기아 더 K9 2019, **CAN 방식(CAN-FD 아님)**. 장치: 콤마 3X. 판다 안전 코드(panda safety)는 손대지 않는다.
 - 브랜치
-  - `k9-1.0.0`: 지금 차에 설치된 것. G4iwnl g4-1.0.0의 Scarab 모델(openpilot 1.0) + K9 변경.
+  - **`k9-scarab`: 주 브랜치(진욱님 2026-12-21 지정).** G4iwnl g4-1.0.0(Scarab, openpilot 1.0)을 바탕으로 K9 기능만 얹은 것. 원본과 기록이 이어져 있어 원본 새 커밋은 `git merge`로 합친다(강제 푸시·rebase 금지). 앞으로 K9 변경은 여기에 먼저 넣는다.
+  - `k9-1.0.0`: 12-21까지의 주 브랜치(k9-scarab과 같은 내용에서 출발). 예비용.
   - `k9`: 기존 모델(G4iwnl g4-2026 0a9e239 기반) + 같은 K9 변경. 예비용.
-  - K9 변경은 두 브랜치에 같이 넣는다(모델 관련 `K9LowSpeed*`는 `k9-1.0.0`에만).
+  - K9 변경은 `k9-scarab`에 넣는다. `k9-1.0.0`·`k9`에도 넣을지는 진욱님께 묻는다(모델 관련 `K9LowSpeed*`는 Scarab 브랜치에만).
 - 주행 로그: 비공개 저장소 lovesbank/K9-Claude-Development 릴리스 "drivelogs" → 노트북 `D:\K9_LogAnalysis\DRIVING_LOGS\ORIGINAL`(자동 저장 프로그램이 10분마다 옮기고, `ANALYZED.txt`에 적힌 것은 깃허브에서 지움). 분류표 `LOG_INDEX.csv`.
 - 콤마 3X에 과부하가 걸리지 않게 한다(새 계산은 가볍게, 실패해도 주행 프로세스를 멈추지 않게 try로 감쌈).
 

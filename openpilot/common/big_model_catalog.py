@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
 # K9: 기본 내장 모델(cd210 자리)은 Scarab을 예전 k9-1.0.0 방식(modeld 직접 실행)으로 돌린다. 'scarab'은 G4 새 분리 실행 방식(선택)
-INTERNAL = {'cd210': 'Scarab', 'scarab': 'Scarab (분리 실행)'}
+INTERNAL = {'cd210': 'k9-scarab', 'scarab': 'k9-scarab (분리 실행)'}  # 표시 이름만(진욱님 12-21)
 INTERNAL_DEFAULT = 'cd210'
 
 
