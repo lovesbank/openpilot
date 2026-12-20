@@ -26,12 +26,9 @@ case "$1" in
   update) cd $SRC && git checkout -q k9-1.0.0 && git pull -q k9 k9-1.0.0 && git log -1 --format='소스 %h %s';;
   table|anomaly|frame|optimize|can|plot|stats) exec python3 $SRC/tools/k9lab/k9extra.py "$@";;
   check) shift; exec python3 $SRC/tools/k9lab/k9check.py check "$@";;
-  backup) D=$(date +%Y%m%d); W=/tmp/k9bk; rm -rf $W; mkdir -p $W
-    git clone -q --depth 1 -b cloud-backup https://github.com/lovesbank/K9-Claude-Development $W/r || { echo 백업 실패; exit 1; }
-    (cd /home/claude && tar --exclude='*.npz' -czf $W/r/work/k9cloud-work-$D.tar.gz K9_Cloud/k9.sh K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null)
-    ls -t $W/r/work/*.tar.gz | tail -n +4 | xargs -r git -C $W/r rm -q   # 최근 3개만
-    (cd $W/r && git add -A && git -c user.name=lovesbank -c user.email=lovesbank@users.noreply.github.com commit -qm "backup $D" && git push -q origin cloud-backup) && echo "작업 백업 완료 $D"
-    echo "로그는 cloud-logs에 더 올리지 않음(12-20 진욱님 지시: 지워도 용량이 안 주는 일반 저장 대신 릴리스 사용). 로그 원본은 노트북·릴리스 drivelogs";;
+  backup) D=$(date +%Y%m%d); O=/mnt/user-data/outputs; mkdir -p $O
+    # 12-20 진욱님 절대 규칙: 깃허브에 지워도 용량이 남는 방식(커밋)으로 자료를 올리지 않는다. 묶음만 만들고, 노트북 ANALYSIS_UPLOAD 폴더로 보내면 노트북이 릴리스 analysis-results에 올림
+    (cd /home/claude && tar --exclude='*.npz' -czf $O/k9cloud-work-$D.tar.gz K9_Cloud/k9.sh K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null) && echo "묶음 $O/k9cloud-work-$D.tar.gz → 노트북 D:\\K9_LogAnalysis\\ANALYSIS_UPLOAD 로 보낼 것(깃허브 커밋 금지)";;
   *) exec python3 $SRC/tools/k9lab/k9lab.py "$@";;
 esac
 EOS
@@ -39,12 +36,15 @@ chmod +x $B/k9.sh
 S=$H/K9_Development_System; mkdir -p $S/K9_Log_Analyzer $S/K9_Optimization $S/K9_Validation/reports $S/K9_Documentation
 ln -sfn $SRC $S/K9_Source; ln -sfn $B/DRIVING_LOGS/ORIGINAL $S/K9_Log_Analyzer/logs; ln -sfn $B/LOG_ANALYSIS/K9LAB $S/K9_Log_Analyzer/analysis
 ln -sfn $SRC/tools/k9lab $S/K9_Log_Analyzer/scripts; ln -sfn $B/PARAMETER_OPTIMIZATION $S/K9_Optimization/optuna; ln -sfn $SRC/.claude/agents $S/K9_AI_Agents
-echo "[4/5] 로그·작업 되살리기(비공개 저장소 cloud-logs·cloud-backup 브랜치) + 새 로그 받기(drivelogs)"
+echo "[4/5] 로그·작업 되살리기(릴리스 logarchive·analysis-results, 예전 cloud-logs는 읽기만) + 새 로그 받기"
 if [ ! -e $H/k9restore/logs/.git ]; then git clone -q --depth 1 -b cloud-logs https://github.com/lovesbank/K9-Claude-Development $H/k9restore/logs; fi
 for f in $H/k9restore/logs/ORIGINAL/*; do [ -e "$B/DRIVING_LOGS/ORIGINAL/$(basename $f)" ] || ln -s "$f" $B/DRIVING_LOGS/ORIGINAL/; done
-if [ ! -e $B/LOG_ANALYSIS/K9LAB ]; then
-  git clone -q --depth 1 -b cloud-backup https://github.com/lovesbank/K9-Claude-Development $H/k9restore/work && \
-  tar -xzf "$(ls -t $H/k9restore/work/work/*.tar.gz | head -1)" -C $H --skip-old-files K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null
+if [ ! -e $B/LOG_ANALYSIS/K9LAB ]; then   # 분석 결과는 릴리스 analysis-results(노트북이 올림)에서, 없으면 예전 cloud-backup 브랜치에서(읽기만)
+  mkdir -p $H/k9restore/work
+  a=$(gh api "repos/lovesbank/K9-Claude-Development/releases/tags/analysis-results" -q '[.assets[] | select(.state=="uploaded")] | sort_by(.name) | last | "\(.id)|\(.name)"' 2>/dev/null)
+  if [ -n "$a" ]; then gh api -H "Accept: application/octet-stream" repos/lovesbank/K9-Claude-Development/releases/assets/${a%%|*} > $H/k9restore/work/${a#*|}
+  else git clone -q --depth 1 -b cloud-backup https://github.com/lovesbank/K9-Claude-Development $H/k9restore/work/old && cp "$(ls -t $H/k9restore/work/old/work/*.tar.gz | head -1)" $H/k9restore/work/; fi
+  tar -xzf "$(ls -t $H/k9restore/work/*.tar.gz | head -1)" -C $H --skip-old-files K9_Cloud/LOG_ANALYSIS K9_Cloud/PARAMETER_OPTIMIZATION xcheck 2>/dev/null
 fi
 bash $B/k9.sh sync
 echo "[5/5] 확인"
