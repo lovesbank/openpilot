@@ -99,7 +99,10 @@ def test_navi_recommended_side():
 def test_navi_overrides_left_evidence_and_blocks():
   o = fake()
   o.k9_navi_lane = _lane(3, [8, 8, 16], [8, 8, 0], [0, 0, 2])
-  assert call(o, left=True)          # 옆차·기억 없어도 티맵이 왼쪽을 경로 차로로 안내하면 넘어감
+  assert not call(o, left=True)      # 교차검증(12-21): 티맵 안내만으로는 왼쪽(중앙선 가능) 안 넘음
+  o._k9_city_left_traffic_t = 6.0
+  assert call(o, left=True)          # 같은 방향 옆 차를 봤으면 넘음
+  o._k9_city_left_traffic_t = 0.0
   assert not call(o, left=False)     # 오른쪽은 경로 차로 아님
   o.k9_navi_lane = _lane(2, [8, 8, 8], [8, 8, 8], [0x40, 0, 0])
   assert not call(o, left=True)      # 버스차로 표시면 안 넘음
@@ -162,3 +165,24 @@ def test_prep_repeats_after_lane_number_changes():
   lane.currentLane = 2                   # 티맵 차로 번호가 바뀜(아직 경로 차로 아님)
   _prep(o)
   assert o.atc_done_type == ""           # 다시 옮기기 허용
+
+
+def test_crosscheck_fixes_12_21():
+  # 자동차전용도로·분기는 제외
+  import openpilot.selfdrive.controls.lib.desire_helper as dh
+  o = fake()
+  assert call(o)
+  o.atc_type = "fork right"
+  assert not call(o)
+  o.atc_type = "atc right"
+  saved = dh.DesireHelper._controlled_access_road
+  dh.DesireHelper._controlled_access_road = staticmethod(lambda cs: True)
+  try:
+    assert not call(o)
+  finally:
+    dh.DesireHelper._controlled_access_road = staticmethod(saved)
+  # 오른쪽: 도로 가장자리 폭만 있으면 안 넘음, 티맵이 경로 차로라 하면 넘음
+  edge_only = N(lane_available=False, edge_available=True, side_object_detected=False, bsd_hold_counter=0)
+  assert not call(fake(), side=edge_only)
+  o = fake(); o.k9_navi_lane = _lane(2, [8, 8, 8], [0, 0, 8], [0, 0, 0])
+  assert call(o, side=edge_only)
