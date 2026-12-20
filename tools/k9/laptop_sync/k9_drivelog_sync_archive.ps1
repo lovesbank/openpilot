@@ -106,5 +106,28 @@ try {
     try { Invoke-RestMethod -Method Delete -Uri "$api/releases/assets/$($x.id)" -Headers $hj | Out-Null; $del++ }
     catch { $delFail++; Log ("drivelogs 정리 실패 $name : " + $_.Exception.Message); if ($delFail -ge 3) { break } }
   }
+  # --- 4) 분석 결과 묶음 올리기 (Claude가 ANALYSIS_UPLOAD 폴더에 넣은 파일 → 릴리스 analysis-results, 받은편지함과 따로) ---
+  $resUp = 0
+  $resDir = Join-Path (Split-Path -Parent (Split-Path -Parent $dir)) 'ANALYSIS_UPLOAD'
+  if (Test-Path $resDir) {
+    $rf = @(Get-ChildItem -Path $resDir -File | Where-Object { $_.Name -match '^[A-Za-z0-9_.\-]+$' })
+    if ($rf.Count -gt 0) {
+      $resRel = $rels | Where-Object { [string]$_.tag_name -eq 'analysis-results' } | Select-Object -First 1
+      if ($null -eq $resRel) {
+        $body = @{ tag_name = 'analysis-results'; name = 'K9 분석 결과 보관'; body = 'Claude 분석 결과·프로그램 묶음 보관(지우지 않음). 노트북 자동 저장 프로그램이 올림.'; draft = $false; prerelease = $false } | ConvertTo-Json
+        $resRel = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $hj -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'
+        Log '분석 결과 릴리스 새로 만듦: analysis-results'
+      }
+      $have = @{}; foreach ($e in (Get-Assets $resRel.id)) { if ([string]$e.state -eq 'uploaded') { $have[[string]$e.name] = [int64]$e.size } }
+      foreach ($f in $rf) {
+        if ($have.ContainsKey($f.Name)) { continue }
+        try {
+          $r = Invoke-RestMethod -Method Post -Uri "$up/releases/$($resRel.id)/assets?name=$([uri]::EscapeDataString($f.Name))" -Headers $h -InFile $f.FullName -ContentType 'application/octet-stream'
+          if ([int64]$r.size -eq $f.Length) { $resUp++ }
+        } catch { Log ("분석 결과 올리기 실패 $($f.Name) : " + $_.Exception.Message); break }
+      }
+    }
+  }
+  Log "분석 결과 새로 올림 $resUp"
   Log "drivelogs $($assets.Count)개: 새로 저장 $new, 이미 있음 $skip, 실패 $fail | 보관 새로 올림 $uploaded (실패 $upFail, 남은 것 $left) | drivelogs에서 정리 $del (실패 $delFail) -> $dir"
 } catch { $ii = $_.InvocationInfo; Log ('오류: ' + $_.Exception.Message + ' | 줄 ' + $ii.ScriptLineNumber + ': ' + ([string]$ii.Line).Trim()) }
