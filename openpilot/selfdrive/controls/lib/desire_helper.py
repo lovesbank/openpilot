@@ -29,7 +29,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudg
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
-from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic  # K9
+from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state  # K9
 from openpilot.selfdrive.carrot.k9_noo_moves import NooMoves  # K9(12-20) 분기 쪽 차로 옮긴 곳 기억
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
@@ -91,6 +91,21 @@ def k9_navi_lane_verdict(lane, left):
     return sum(ok(i) for i in side) > sum(ok(i) for i in other)
   except Exception:
     return None
+
+
+def k9_navi_side_bus(lane, left):
+  """K9(12-21) 옮길 옆 차로에 티맵 버스전용차로 추정 표시(0x40)가 있으면 True. 안내 없으면 False."""
+  try:
+    if lane is None or not bool(lane.visible):
+      return False
+    n, cur = int(lane.count), int(lane.currentLane)
+    if not 1 <= n <= 16 or not 1 <= cur <= n:
+      return False
+    tgt = cur - 1 if left else cur + 1
+    etc = [int(v) for v in lane.etcInfo]
+    return 1 <= tgt <= n and tgt - 1 < len(etc) and bool(etc[tgt - 1] & K9_NAVI_BUS)
+  except Exception:
+    return False
 
 
 K9_PREP_STABLE_S = 3.0   # 티맵 안내가 3초 넘게 같아야 시작(로그에 2~4초 깜빡 바뀌는 안내가 많음)
@@ -255,6 +270,8 @@ class DesireHelper:
     self.k9CenterPassMode = 0   # 중앙선 넘어 비켜가기: 0 끔, 1 판단만, 2 적용(K9EdgeAvoidMode 2와 함께)
     self.k9_live_tracks = None  # modeld가 넣어 줌
     self.k9_navi_lane = None  # modeld가 넣어 줌(티맵 차로 안내, 3초 안 것만)
+    self.k9NooNavi = 0
+    self.k9OvertakeBusBlock = 0
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
     self.k9ExitEarly = 1        # 0 끔, 1 켬
     self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
@@ -345,6 +362,14 @@ class DesireHelper:
         self.k9CityLanePrep = self.params.get_int("K9CityLanePrep")
       except Exception:
         self.k9CityLanePrep = 0
+      try:
+        self.k9NooNavi = self.params.get_int("K9NooNavi")
+      except Exception:
+        self.k9NooNavi = 0
+      try:
+        self.k9OvertakeBusBlock = self.params.get_int("K9OvertakeBusBlock")
+      except Exception:
+        self.k9OvertakeBusBlock = 0
       try:
         self.k9AtcTurnStartDist = self.params.get_int("K9AtcTurnStartDist")
       except Exception:
@@ -1413,6 +1438,14 @@ class DesireHelper:
         return None
       left = p.endswith("laneLeft")
       side = self.left if left else self.right
+      # K9(12-21 진욱님 "추정이라도 막음"): 옮길 차로가 티맵 버스전용차로 추정 표시면 추월·회피 안 함(알림도 끔)
+      if self.k9OvertakeBusBlock > 0 and p.startswith(("slow:", "stopped:")) and \
+         k9_navi_side_bus(getattr(self, "k9_navi_lane", None), left):
+        self._k9_avoid_wait = 0
+        self._k9_prompt_frames = 0
+        self.k9AvoidLog = "K9AV:BUS"
+        self._k9_log_frames = int(3.0 / DT_MDL)
+        return None
       highway = int(getattr(carrotMan, "nRoadLimitSpeed", 0)) >= 100
       bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
       ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
@@ -1465,7 +1498,8 @@ class DesireHelper:
                  bool(side.side_object_detected), bool(target_front_clear(radarState, left=left)),
                  bool(carstate.steeringPressed or abs(carstate.steeringAngleDeg) > 15.0 or
                       getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker),
-                 traffic=traffic, learned_here=learned_here)
+                 traffic=traffic, learned_here=learned_here,
+                 navi=navi_exit_state(getattr(self, "k9_navi_lane", None), left, dist) if self.k9NooNavi > 0 else "")
       if self.k9NooMode >= 2 and noo.start and self.lane_change_state == LaneChangeState.off:
         return 'laneLeft' if left else 'laneRight'
     except Exception:
@@ -1786,6 +1820,10 @@ class DesireHelper:
 
       l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot)
       r_ok, r_dash, r_lead = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
+      if self.k9OvertakeBusBlock > 0:   # K9(12-21): 티맵 버스전용차로 추정 표시 차로로는 추월·회피 제안 자체를 안 함
+        navi_lane = getattr(self, "k9_navi_lane", None)
+        l_ok = l_ok and not k9_navi_side_bus(navi_lane, True)
+        r_ok = r_ok and not k9_navi_side_bus(navi_lane, False)
       lead = radarState.leadOne
       self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
       x = AvoidInput(
