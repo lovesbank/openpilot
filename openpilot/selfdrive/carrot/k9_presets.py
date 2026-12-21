@@ -158,6 +158,11 @@ PRESETS = [
   (22, {
     "LateralTorqueFriction": 50,
   }),
+  # 23: 2026-12-21 진욱님 지시("니가 사각 BSD 바꿔"): 시각 BSD 신뢰도 기준 45 → 기본 94. 시각 BSD(OnnxBsdEnabled)는 꺼진 그대로라
+  #     지금 주행엔 영향 없음, 나중에 켰을 때 옆에 차가 없는데 있다고 잘못 판단하는 것을 막음.
+  (23, {
+    "OnnxBsdThreshold": 94,
+  }),
 ]
 
 
