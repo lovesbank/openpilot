@@ -1179,6 +1179,7 @@
       "unit": 1
     },
     {"group": "조향토크", "name": "K9TurnSteerDeltaUp", "title": "K9 교차로 회전 핸들 감는 속도(0)", "descr": "0: 끔(평소 속도 그대로)\n교차로 좌·우회전 중(시속 30 아래)에만 핸들 힘을 올리는 속도. 클수록 빨리 감김. 판다 안전 한도 10을 넘지 않음. 최대 힘(CustomSteerMax)은 그대로", "related": ["CustomSteerDeltaUp"], "egroup": "LAT_TQ", "etitle": "K9 turn steer rate up(0)", "edescr": "Steer rate-up only during intersection turns below 30 km/h; capped at panda limit 10.", "cgroup": "转向", "ctitle": "K9 turn steer rate up(0)", "cdescr": "0 off", "min": 0, "max": 10, "default": 0, "unit": 1},
+    {"group": "조향토크", "name": "K9LatIWarm", "title": "K9 시동 직후 쏠림 줄이기(0)", "descr": "0: 끔(원래대로)\n1: 고속 직선에서 배운 조향 적분 보정값(K9LatIBias, 최대 ±0.25)을 저장했다가 시동 때 미리 넣음. 시동 뒤 10~30초 한쪽으로 쏠리는 것을 줄임. 시속 60 이상 직선에서 1분 평균으로 배우고 5분마다 저장", "egroup": "LAT_TQ", "etitle": "K9 integrator warm start(0)", "edescr": "Preload the steering integrator learned on fast straights at start, clipped to ±0.25.", "cgroup": "转向", "ctitle": "K9 integrator warm start(0)", "cdescr": "0 off", "min": 0, "max": 1, "default": 0, "unit": 1},
     {
       "group": "조향토크",
       "name": "CustomSteerDeltaDownLC",

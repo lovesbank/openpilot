@@ -272,6 +272,8 @@ class DesireHelper:
     self.k9_navi_lane = None  # modeld가 넣어 줌(티맵 차로 안내, 3초 안 것만)
     self.k9NooNavi = 0
     self.k9OvertakeBusBlock = 0
+    self._k9_navi_ok_t = 0.0      # K9(12-21 교차검증): 티맵 차로 번호가 카메라와 맞은 시간
+    self.k9_navi_trusted = None   # 카메라와 1초 넘게 맞을 때만 티맵 차로 안내를 씀
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
     self.k9ExitEarly = 1        # 0 끔, 1 켬
     self._k9_exit_edge = deque(maxlen=int(3.0 / DT_MDL))
@@ -863,6 +865,7 @@ class DesireHelper:
       assistant_direction = None
     # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
     # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
+    self.k9_navi_trusted = self._k9_navi_trust()
     self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
     k9_avoid_remote = self._k9_avoid_auto(carstate, carrotMan, radarState, lateral_active)
     if self.tesla_auto_signals:
@@ -1426,6 +1429,27 @@ class DesireHelper:
     self.desireLog = base_log + "".join(f" |{p}" for p in k9_parts)
     return self.desire
 
+  def _k9_navi_trust(self):
+    """교차검증(12-21): 티맵 "지금 몇 차로"는 시속 50 이상에서 49%가 1차로, 맨 끝 차로는 1%뿐이었고 카메라가 확실히 맨 오른쪽
+    차로라고 본 장면의 0.7%만 맞음 → 카메라와 맞을 때만 씀. 맞지 않으면 None(원래 카메라 규칙만).
+    - 티맵 1차로 = 카메라도 왼쪽이 맨 끝일 때만, 티맵 맨 끝 차로 = 카메라도 오른쪽이 맨 끝일 때만
+    - 카메라가 맨 끝이라 보는데 티맵이 아니라고 하면 안 씀. 가운데 차로 번호는 확인할 수 없어 안 씀. 1초 넘게 계속 맞아야 씀."""
+    lane = getattr(self, "k9_navi_lane", None)
+    try:
+      if lane is None or not bool(lane.visible):
+        self._k9_navi_ok_t = 0.0
+        return None
+      n, cur = int(lane.count), int(lane.currentLane)
+      last_l = DesireHelper._is_last_lane(self.left)
+      last_r = DesireHelper._is_last_lane(self.right)
+      # 교차검증 2차(12-21): 카메라는 '맨 끝인지'만 알 수 있어 가운데 차로 번호(2~n-1)는 맞는지 확인할 길이 없음 → 맨 끝 차로일 때만 씀
+      ok = 1 <= cur <= n <= 16 and (cur == 1 or cur == n) and \
+           ((cur == 1) == last_l) and ((cur == n) == last_r)
+    except Exception:
+      ok = False
+    self._k9_navi_ok_t = self._k9_navi_ok_t + DT_MDL if ok else 0.0
+    return lane if self._k9_navi_ok_t >= 1.0 else None
+
   def _k9_avoid_auto(self, carstate, carrotMan, radarState, lateral_active):
     """K9 앞차 회피 모드 3: '정지 차량, 왼쪽/오른쪽으로' 알림이 1초 이어지고 그쪽 차로가 계속 안전하면 차선변경을 요청한다.
     고속도로(티맵 제한속도 100 이상)에서만. 일반도로는 왼쪽이 반대 방향 차로일 수 있고 K9는 차선 색을 구분하지 못해 알림만 한다."""
@@ -1499,7 +1523,7 @@ class DesireHelper:
                  bool(carstate.steeringPressed or abs(carstate.steeringAngleDeg) > 15.0 or
                       getattr(carstate, 'cruiseCancelState', False) or carstate.leftBlinker or carstate.rightBlinker),
                  traffic=traffic, learned_here=learned_here,
-                 navi=navi_exit_state(getattr(self, "k9_navi_lane", None), left, dist) if self.k9NooNavi > 0 else "")
+                 navi=navi_exit_state(getattr(self, "k9_navi_trusted", None), left, dist) if self.k9NooNavi > 0 else "")
       if self.k9NooMode >= 2 and noo.start and self.lane_change_state == LaneChangeState.off:
         return 'laneLeft' if left else 'laneRight'
     except Exception:
@@ -1615,7 +1639,7 @@ class DesireHelper:
       lim = int(getattr(carrotMan, "nRoadLimitSpeed", 0) or 0)
       if lim > 70 or v_ego >= 70 / 3.6:
         return self._k9_prep_reset()
-      lane = getattr(self, "k9_navi_lane", None)
+      lane = getattr(self, "k9_navi_trusted", None)   # 카메라와 맞는 티맵 안내만
       side = k9_navi_lane_prep(lane)
       max_d = getattr(self, "k9AtcTurnStartDist", 0) or K9_PREP_MAX_DIST
       if side is None or not K9_PREP_MIN_DIST <= int(lane.distanceM) <= max_d:
@@ -1671,7 +1695,7 @@ class DesireHelper:
         return False
       if not target_front_clear(radarState, left=target_left):
         return False
-      navi = k9_navi_lane_verdict(getattr(self, "k9_navi_lane", None), target_left)
+      navi = k9_navi_lane_verdict(getattr(self, "k9_navi_trusted", None), target_left)
       if navi is False:
         return False
       # 교차검증(12-21): 오른쪽은 도로 가장자리 폭만으로는 안 넘음(갓길·정차대) → 옆 차로가 보이거나 티맵이 경로 차로라 할 때만
