@@ -34,8 +34,10 @@ def main():
   ap.add_argument("indir")
   ap.add_argument("--cam", type=int, default=6)
   ap.add_argument("--limit", type=int, default=0)
-  ap.add_argument("--samples", type=int, default=4)
+  ap.add_argument("--samples", type=int, default=0, help="궤적 표본 수. 0이면 그래픽카드 메모리 40GB 이상 4개, 아니면 1개")
   a = ap.parse_args()
+  if not a.samples:
+    a.samples = 4 if torch.cuda.get_device_properties(0).total_memory >= 40e9 else 1
   model = Alpamayo1_5.from_pretrained("nvidia/Alpamayo-1.5-10B", dtype=torch.bfloat16, attn_implementation=os.environ.get("ATTN", "sdpa")).to("cuda").eval()
   proc = helper.get_processor(model.tokenizer)
   out_path = os.path.join(a.indir, f"results_cam{a.cam}.json")
@@ -68,11 +70,12 @@ def main():
                                      return_dict=True, return_tensors="pt")
       with torch.autocast("cuda", dtype=torch.bfloat16):
         ex = model.generate_text(data=helper.to_device({"tokenized_data": inp}, "cuda"), top_p=0.98, temperature=0.6,
-                                 num_samples=1, max_generation_length=128)
+                                 num_samples=1, max_generation_length=256)
       r[f"q_{qk}"] = str(np.array(ex["answer"]).reshape(-1)[0])
     r["sec"] = round(time.time() - t, 1)
     results[name] = r
-    json.dump(results, open(out_path, "w"), ensure_ascii=False, indent=1)   # 장면마다 저장(중간에 끊겨도 이어서)
+    json.dump(results, open(out_path + ".tmp", "w"), ensure_ascii=False, indent=1)   # 장면마다 저장(중간에 끊겨도 이어서)
+    os.replace(out_path + ".tmp", out_path)
     print(name, r["sec"], "s", r.get("q_lanes", "")[:80])
   print("끝:", out_path)
 

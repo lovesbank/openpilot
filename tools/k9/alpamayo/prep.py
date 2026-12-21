@@ -20,7 +20,7 @@ def read_log(seg):
     w = e.which()
     t = e.logMonoTime * 1e-9
     if w == "qRoadEncodeIdx":
-      frames.append((e.qRoadEncodeIdx.segmentId, t))
+      frames.append((e.qRoadEncodeIdx.segmentId, e.qRoadEncodeIdx.timestampEof * 1e-9))   # 찍힌 시각(logMonoTime과 같은 시계)
     elif w == "livePose":
       p = e.livePose
       pose.append((t, float(p.velocityDevice.x), -float(p.angularVelocityDevice.z)))   # 앞 속도(m/s), 요레이트(왼쪽 +)
@@ -60,20 +60,14 @@ def to_local(pts, ref):
 
 
 def nav_text(n):
-  """티맵/당근 안내를 알파마요가 배운 형식(영어 짧은 문장)으로. 고속도로 분기는 학습 예시에 없을 수 있음."""
+  """티맵/당근 안내를 알파마요가 배운 형식(영어 짧은 문장)으로. xTurnInfo로 판단: 1 좌회전, 2 우회전, 3 왼쪽 분기, 4 오른쪽 분기(진출).
+  ('atc left/right'는 시내 회전이 가까워질 때도 붙으므로 글자로 판단하지 않음 — 교차검증.) 고속도로 분기는 학습 예시에 없을 수 있음."""
   _, atc, dist, info, _ = n
   d = int(round(dist))
-  if not atc or atc == "none" or dist <= 0:
+  if dist <= 0:
     return None
-  if "fork right" in atc or "atc right" in atc:
-    return f"Keep right to take the exit in {d}m"
-  if "fork left" in atc or "atc left" in atc:
-    return f"Keep left at the fork in {d}m"
-  if "turn right" in atc:
-    return f"Turn right in {d}m"
-  if "turn left" in atc:
-    return f"Turn left in {d}m"
-  return None
+  return {1: f"Turn left in {d}m", 2: f"Turn right in {d}m", 3: f"Keep left at the fork in {d}m",
+          4: f"Keep right to take the exit in {d}m"}.get(info)
 
 
 def pick_times(pose, nav, lc, t_lo, t_hi):
@@ -82,8 +76,10 @@ def pick_times(pose, nav, lc, t_lo, t_hi):
     if t_lo <= t <= t_hi and v > 2 and abs(r) > 0.15:
       out.setdefault(round(t), "turn")
   for n in nav[::10]:
-    if t_lo <= n[0] <= t_hi and ("fork" in n[1] or "atc" in n[1]) and 0 < n[2] < 1000:
+    if t_lo <= n[0] <= t_hi and 0 < n[2] < 1000 and n[3] in (3, 4):
       out.setdefault(round(n[0]), "fork")
+    elif t_lo <= n[0] <= t_hi and 0 < n[2] < 200 and n[3] in (1, 2):
+      out.setdefault(round(n[0]), "turn_nav")
   for t, b in lc[::50]:
     if t_lo <= t <= t_hi and b:
       out.setdefault(round(t), "blinker")
