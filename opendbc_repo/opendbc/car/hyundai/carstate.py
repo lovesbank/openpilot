@@ -335,6 +335,7 @@ class CarState(CarStateBase):
     self.cruise_btns_msg_canfd = "CRUISE_BUTTONS_ALT" if CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS else \
                                  "CRUISE_BUTTONS"
     self.is_metric = False
+    self.k9_cgw1_raw, self.k9_cgw1_ts = b"", 0   # 주차 깜빡이 시험용
     self.buttons_counter = 0
 
     # for generic CAN parsing
@@ -854,6 +855,11 @@ class CarState(CarStateBase):
                         cp.vl["CGW2"]["CF_Gway_RLDrSw"], cp.vl["CGW2"]["CF_Gway_RRDrSw"]])
 
     ret.seatbeltUnlatched = cp.vl["CGW1"]["CF_Gway_DrvSeatBeltSw"] == 0
+    # 주차 깜빡이 시험용 순정 신호 원본. cp.vl["CGW1"]을 읽은 뒤에만 ts_nanos에 자리가 생기므로 반드시 이 뒤에(교차검증 12-22)
+    self.k9_cgw1_raw = bytes(cp.dat.get(0x541, b""))
+    # 깜빡이 신호·기어·바퀴 속도 가운데 가장 오래된 수신 시각. 하나라도 안 들어왔으면 0(= 시험 안 함)
+    self.k9_cgw1_ts = int(min(cp.ts_nanos.get("CGW1", {}).get("CF_Gway_DrvDrSw", 0), cp.ts_nanos.get("LVR12", {}).get("CF_Lvr_Gear", 0),
+                              cp.ts_nanos.get("WHL_SPD11", {}).get("WHL_SPD_FL", 0)))
     try:  # K9(12-21): 와이퍼 스위치(이미 읽는 CGW1 안 신호라 메시지 추가 없음). 비 오는 날 모드가 씀
       w = cp.vl["CGW1"]
       ret.k9Wiper = 3 if w["CF_Gway_WiperHighSw"] else 2 if w["CF_Gway_WiperLowSw"] else \
