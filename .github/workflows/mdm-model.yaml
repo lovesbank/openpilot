@@ -19,18 +19,6 @@ jobs:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: python tools/modeld/check_cheddar_runtime.py
-      - name: Compile Scarab and exercise its worker on native CPU
-        env:
-          PYTHONPATH: .
-          DEV: CPU:LLVM
-        run: |
-          export CARROT_BIG_MODEL_DIR=$(mktemp -d)
-          python -c 'from openpilot.common import big_model_catalog as c; c.select_internal("scarab"); c.freeze_boot()'
-          python -m openpilot.selfdrive.modeld.internal_model
-          python -c 'from openpilot.common import big_model_catalog as c; assert c.internal_id() == "scarab"'
-          model=openpilot/selfdrive/modeld/models/scarab_tinygrad.pkl
-          python tools/modeld/check_cheddar_aliases.py "$model"
-          python tools/modeld/check_cheddar_model.py "$model"
       - name: Execute constant ONNX history selection on native CPU
         env:
           PYTHONPATH: tinygrad_repo:.

@@ -457,3 +457,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 무엇: 2647a0f8에서 넣은 K-model Nav(모델 파일 71MB 포함)를 k9-scarab에서 되돌림. K-model은 `k9-kmodel` 브랜치에 그대로 있음(진욱님 선택).
 - 왜: k9-scarab을 Scarab만 남겨 lovesbanks/openpilot으로 매일 복사하는 작업이 계속 되게 하려고.
 - 확인: 이 기록을 빼면 파일 전체가 3d763b8d(묶음 25 + 분석 도구)와 같음. 모델 파일은 기록에 남아 lovesbank 저장소 용량은 줄지 않음.
+
+### 2026-12-22 모델 목록 정리
+- 무엇: 당근웹 내부 모델 목록에서 "k9-scarab (분리 실행)"을 뺌. 목록은 k9-scarab 하나. 분리 실행을 골라 둔 기기는 재부팅하면 기본 k9-scarab으로 돌아감. 분리 실행 코드는 남겨 둠(원본과 합치기 쉽게).
+- K-model은 `k9-kmodel` 브랜치에서 "K9-scarab-nav"라는 이름으로 고름(진욱님 지정 이름, 실제 모델은 K-model Nav).
+- 확인: check.sh, 모델 선택 시험 통과. 실차 확인 없음.
