@@ -1,6 +1,7 @@
 import math
 from collections import deque  # K9
 import time
+from dataclasses import replace
 
 from openpilot.cereal import log
 from openpilot.common.constants import CV
@@ -28,6 +29,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.k9_color_road import ColorRoad  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_gap import target_gap_clear  # K9
 from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state, exit_keep_block  # K9
@@ -278,6 +280,12 @@ class DesireHelper:
     self.k9CenterPassMode = 0   # 중앙선 넘어 비켜가기: 0 끔, 1 판단만, 2 적용(K9EdgeAvoidMode 2와 함께)
     self.k9_live_tracks = None  # modeld가 넣어 줌
     self.k9_navi_lane = None  # modeld가 넣어 줌(티맵 차로 안내, 3초 안 것만)
+    # K9(12-23) 분리대 있는 80 국도 추월: 차선 색으로 판단해 기록만(차는 움직이지 않음). 색 자료는 modeld가 넣어 줌
+    self.k9OvertakeColor = 0
+    self.k9_color = ColorRoad()
+    self._k9_color_judge = LeadAvoidJudge(AvoidConfig(mode=1))
+    self._k9_color_radar = None
+    self._k9_color_go = 0        # '여기서 추월했을 것' 기록을 남길 남은 주기
     self.k9NooNavi = 0
     self.k9OvertakeBusBlock = 0
     self._k9_navi_ok_t = 0.0      # K9(12-21 교차검증): 티맵 차로 번호가 카메라와 맞은 시간
@@ -390,6 +398,10 @@ class DesireHelper:
         self.k9OvertakeFast = self.params.get_int("K9OvertakeFast")
       except Exception:
         self.k9OvertakeFast = 0
+      try:
+        self.k9OvertakeColor = self.params.get_int("K9OvertakeColor")
+      except Exception:
+        self.k9OvertakeColor = 0
       try:
         self.k9AutoBlinker = self.params.get_int("K9AutoBlinker")
         self.k9BlinkerNoChange = self.params.get_int("K9BlinkerNoLaneChange")
@@ -1549,6 +1561,9 @@ class DesireHelper:
     if self._k9_mem_log_frames > 0 and self.k9_exit_mem is not None:
       self._k9_mem_log_frames -= 1
       k9_parts.append(f"K9XM:{self.k9_exit_mem.state}")
+    color_log = self.k9_color.log() if self.k9OvertakeColor > 0 else ""
+    if color_log:
+      k9_parts.append(color_log + (":GO" if self._k9_color_go > 0 else ""))   # GO = 켜져 있었다면 여기서 추월
     hug_log = self.k9_hug.log() if self.k9ExitHugMode > 0 else ""
     if hug_log:
       k9_parts.append(hug_log)
@@ -2161,6 +2176,38 @@ class DesireHelper:
     if self._k9_prompt_frames > 0 and self.k9_lead_avoid.ret is None and self.k9Prompt.startswith(("return:", "cancel:")):
       self._k9_prompt_frames = 0
 
+  def _k9_color_record(self, carstate, carrotMan, x, k9_road):
+    """K9(12-23 진욱님 1번 선택) 차선 색으로 '여기는 추월해도 되는 80 국도'인지 판단해 기록만 한다(K9OC).
+    실제 추월 판단(k9_lead_avoid)과 자료·상태를 나누지 않으며, 어떤 요청·알림·깜빡이도 만들지 않는다."""
+    self._k9_color_go = max(0, self._k9_color_go - 1)
+    if self.k9OvertakeColor <= 0 or k9_road:      # 원래 추월하는 도로(고속도로 등)는 볼 필요 없음
+      self._k9_color_reset()
+      return
+    try:
+      lane = self.k9_navi_lane
+      cross = float(lane.distanceM) if lane is not None and bool(lane.visible) else None
+      limit = int(carrotMan.nRoadLimitSpeed)
+      ok = self.k9_color.update(DT_MDL, time.monotonic(), limit, float(carstate.vEgo), self.lane_change_state != LaneChangeState.off,
+                                self._k9_onc_t > 0.0 or self._k9_onc_latch, cross)
+      self._k9_color_judge.cfg.fast_margin = self.k9_lead_avoid.cfg.fast_margin
+      judge = self._k9_color_judge
+      want = judge.update(replace(x, road_limit_kph=limit if ok else 0)) and judge.reason == "slow:laneLeft"
+      judge.ret = None         # 실제로 추월하지 않으므로 복귀 추적은 필요 없음(남으면 다음 기록이 막힘)
+      # 실제 추월 경로(_k9_avoid_auto)가 더 보는 조건도 확인. 깜빡이 2초 동안 계속 안전한지는 여기서 보지 않음
+      if (want and not self._k9_exit_keep(carrotMan, True) and int(self.left.lane_line_info_raw) == 0 and
+          self.left.lane_exist_count.counter >= int(1.0 / DT_MDL) and self.left.lane_available and
+          target_gap_clear(self._k9_color_radar, getattr(self, "_k9_model", None), carstate.vEgo, True)):
+        self._k9_color_go = int(2.0 / DT_MDL)
+    except Exception:
+      self._k9_color_reset()
+
+  def _k9_color_reset(self):
+    """기록 상태를 모두 비움(옛 상태·쉬는 시간이 다음 도로로 넘어가지 않게)."""
+    self._k9_color_go = 0
+    self.k9_color.update(DT_MDL, 0.0, 0, 0.0, False, False)
+    if self._k9_color_judge.pending is not None or self._k9_color_judge.cooldown > 0 or self._k9_color_judge.ldash_t > 0:
+      self._k9_color_judge = LeadAvoidJudge(AvoidConfig(mode=1))
+
   def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
     """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""
     lc = self.lane_change_state
@@ -2192,6 +2239,7 @@ class DesireHelper:
       if self._k9_avoid_off_n * DT_MDL >= 1.0:
         self._k9_avoid_done = False    # 오래된 '끝남'을 나중에 알리지 않음
       self._k9_drop_return_prompt()
+      self._k9_color_reset()   # 핸들 보조가 꺼져 있으면 기록도 쉼(옛 상태를 남기지 않음)
       return None
     self._k9_avoid_off_n = 0
     try:
@@ -2242,6 +2290,8 @@ class DesireHelper:
         lane_change_cancelled=self._k9_avoid_cancelled,
         driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
         blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))
+      self._k9_color_radar = radarState
+      self._k9_color_record(carstate, carrotMan, x, k9_road)
       out = judge.update(x)
       self._k9_avoid_done = False
       self._k9_drop_return_prompt()

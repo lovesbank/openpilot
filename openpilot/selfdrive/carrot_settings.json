@@ -5696,6 +5696,22 @@
     },
     {
       "group": "조향일반",
+      "name": "K9OvertakeColor",
+      "title": "K9 80 국도 추월 판단 기록(1)",
+      "descr": "0:끔\n1:제한속도 80~99 일반도로에서 왼쪽 선이 흰 점선으로 12초 넘게 이어지면(같은 방향 차로) 여기서 추월했을지 판단해 주행 로그에 기록만 함. 차는 움직이지 않고 알림도 없음. 차선 색 인식 기록이 켜져 있어야 작동",
+      "egroup": "LAT",
+      "etitle": "K9 80 km/h road overtake record(1)",
+      "edescr": "0 off, 1: on 80-99 km/h roads, log only whether an overtake would start when the left line stays white dashed for 12 s. No action.",
+      "cgroup": "转向",
+      "ctitle": "K9 80 km/h road overtake record(1)",
+      "cdescr": "0 off, 1: on 80-99 km/h roads, log only whether an overtake would start when the left line stays white dashed for 12 s. No action.",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "CcncLaneTypeDetection",
       "title": "K9 차선 색 인식 기록(1)",
       "descr": "0:끔\n1:초당 5번 2:초당 10번 3:초당 20번\n콤마 카메라로 양쪽 차선의 색(흰색/노란색)과 종류(점선/실선)를 읽어 주행 로그에 기록만 함. 주행 판단에는 아직 쓰지 않음(정확도·콤마 부담을 로그로 확인한 뒤 연결). 콤마가 느려지거나 경고가 뜨면 0으로 끄기. 바꾼 뒤 다음 주행부터 적용. ssikssik 포크에서 가져옴(다른 차 카메라로 학습한 모델, K9 검증 전)",
