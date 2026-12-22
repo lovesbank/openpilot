@@ -17,14 +17,14 @@ KPH = 1 / 3.6
 class AvoidConfig:
   mode: int = 1                     # 0 끔, 1 판단만 기록(그림자), 2 알림(운전자가 레버로 확인하면 기존 기능이 차선 변경)
   min_speed: float = 60 * KPH       # 이 속도 이상에서만 작동
-  highway_limit_kph: int = 90       # 내비 제한속도가 이 값 이상이면 고속도로로 간주
+  highway_limit_kph: int = 80       # 내비 제한속도가 이 값 이상인 도로에서 작동(12-22 진욱님: 80까지. 100 미만은 호출 쪽이 고속도로·자동차전용도로일 때만 넘겨 줌)
   # 서 있는 차
   stop_vlead: float = 7 * KPH       # 앞차 속도가 이 값 미만이면 '서 있음'
   stop_confirm_s: float = 1.0       # 서 있음이 이 시간 이상 이어져야 함
   stop_ttc_max: float = 7.0         # 앞차까지 도달 시간이 이 값 이하일 때 요청 시작
   stop_ttc_min: float = 2.5         # 이보다 가까우면 차선 변경 대신 기존 제동에 맡김
   # 느린 앞차
-  slow_margin: float = 20 * KPH     # 설정 속도보다 이만큼 이상 느리면 '느린 앞차'
+  slow_margin: float = 15 * KPH     # 설정 속도보다 이만큼 이상 느리면 '느린 앞차'(12-22 진욱님: 15)
   slow_confirm_s: float = 8.0       # 느린 상태가 이 시간 이상 이어져야 함
   slow_dist_max: float = 90.0       # 앞차가 이 거리 안에 있을 때만(실제로 막힌 상황)
   slow_min_vlead: float = 30 * KPH  # 이보다 느리면 정체로 보고 추월하지 않음

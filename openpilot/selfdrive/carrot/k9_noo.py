@@ -92,6 +92,7 @@ class NooObserver:
     self.log = ""
     self.side = ""
     self.start = False     # 이번 주기에 시작 요청(모드 2에서만 사용)
+    self.notice_s = NOTICE_S   # 시작 전에 더 기다리는 시간. 깜빡이 자동이면 1초(확인 1초 + 1초 = 깜빡이 2초 켠 뒤 옮김)
     self.notice = False    # 화면 예고 중
     self.traffic_t = 0.0   # 옆 차로 달리는 차를 본 기억(초)
     self.navi_in_t = 0.0   # 티맵 '지금 경로 차로' 이어진 시간
@@ -165,8 +166,8 @@ class NooObserver:
     self.ok_t = self.ok_t + dt if reason == "OK" else 0.0
     # K9(12-21 진욱님): 진욱님이 분기 쪽으로 핸들을 밀고 있으면(1초 이상, 호출 쪽에서 확인) 1초 확인도 줄여 바로 시작
     if reason == "OK" and hand_toward and self.ok_t >= HAND_OK_HOLD_S:   # 교차검증 3차: 안전 조건도 0.3초는 이어져야
-      self.ok_t = CONFIRM_S + NOTICE_S
-    if reason == "OK" and self.ok_t >= CONFIRM_S + NOTICE_S:
+      self.ok_t = CONFIRM_S + self.notice_s
+    if reason == "OK" and self.ok_t >= CONFIRM_S + self.notice_s:
       reason = "START"      # 조건이 1초 이어짐: 바로 시작
       self.start = True
       self.hand_notice_t = ALERT_S   # 시작과 동시에 화면 알림(K9NOOP) 2초

@@ -64,3 +64,20 @@ def test_k9_exit_keep_block():
   assert not exit_keep_block("fork right canceled", 3000, True, True)
   assert not exit_keep_block("turn left", 300, True, False)
   assert exit_keep_block("fork left", 1000, True, False)
+
+
+def test_k9_noo_two_seconds_with_auto_blinker():
+  """깜빡이 자동(12-22 진욱님 "2초"): 조건이 맞기 시작한 때부터 2초 뒤 시작. 그동안 ok_t > 0 → 호출 쪽이 깜빡이를 켬."""
+  o = NooObserver()
+  o.notice_s = 1.0
+  r = [run(o) for _ in range(60)]
+  i = next(k for k, x in enumerate(r) if x.endswith(":START"))
+  assert 37 <= i <= 41
+  o = NooObserver()
+  o.notice_s = 1.0
+  [run(o) for _ in range(30)]
+  assert o.ok_t > 0
+  run(o, bsd=True)                                          # 중간에 사각지대 → 처음부터
+  assert o.ok_t == 0.0
+  r = [run(o) for _ in range(45)]
+  assert 37 <= next(k for k, x in enumerate(r) if x.endswith(":START")) <= 41
