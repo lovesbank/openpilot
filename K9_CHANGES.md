@@ -466,3 +466,9 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - K-model은 k-model.onnx 파일이 있을 때만 목록에 나옴. lovesbanks/openpilot으로 매일 복사할 때 이 파일(71MB)만 빼므로 거기서는 k9-scarab 하나만 보임(진욱님 선택).
 - 같은 날 잠시 K-model을 k9-kmodel 브랜치로 분리했다가 다시 합침.
 - 확인: check.sh, 모델 선택 시험(파일 있을 때·없을 때) 통과. 콤마 3X 속도·실차 확인 없음.
+
+### 2026-12-22 K-model 삭제
+- 무엇: k9-scarab에서 K-model Nav(K9-scarab-nav)와 모델 파일·관련 코드를 모두 뺌(진욱님 결정). 내부 모델 목록은 k9-scarab 하나.
+- 왜: 콤마 4에서 K-model을 쓴 분이 modelV2 통신 오류와 캘리브레이션 0% 멈춤을 겪음. 당근 원본에 아직 수정 없음(원인은 확인 안 됨).
+- 다시 넣으려면: 6ff5e6e4 상태를 참고(당근 683732e1). 당근 원본을 합칠 때 k-model.onnx가 딸려 오지 않는지 확인할 것.
+- 확인: K9_CHANGES.md 말고는 K-model을 넣기 전 파일(+ 분리 실행 숨김)과 같음, check.sh와 모델 선택 시험 통과. 실차 확인 없음.
