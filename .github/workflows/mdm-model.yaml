@@ -24,7 +24,7 @@ jobs:
           PYTHONPATH: .
           DEV: CPU:LLVM
         run: |
-          for key in scarab k-model; do
+          for key in k-model; do
             export CARROT_BIG_MODEL_DIR=$(mktemp -d)
             python -c 'import sys; from openpilot.common import big_model_catalog as c; c.select_internal(sys.argv[1]); c.freeze_boot()' "$key"
             python -m openpilot.selfdrive.modeld.internal_model

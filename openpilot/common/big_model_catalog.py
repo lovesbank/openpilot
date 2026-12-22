@@ -14,9 +14,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
-# K9: 기본 내장 모델(cd210 자리)은 Scarab을 예전 k9-1.0.0 방식(modeld 직접 실행)으로 돌린다. 'scarab'은 G4 새 분리 실행 방식(선택)
-# K9(12-21 진욱님): 당근 K-model Nav(콤마 k-model, 내비 안내 입력) 선택 항목 추가. 기본값은 그대로 k9-scarab
-INTERNAL = {'cd210': 'k9-scarab', 'scarab': 'k9-scarab (분리 실행)', 'k-model': 'K-model Nav (시험)'}  # 표시 이름만
+# K9: 기본 내장 모델(cd210 자리)은 Scarab을 예전 k9-1.0.0 방식(modeld 직접 실행)으로 돌린다. G4의 분리 실행('scarab')은 목록에서 뺌(진욱님 12-22)
+# 'K9-scarab-nav' = 당근 K-model Nav(콤마 k-model, 내비 안내 입력). 이름만 진욱님이 정한 것이고 Scarab 모델이 아님
+INTERNAL = {'cd210': 'k9-scarab', 'k-model': 'K9-scarab-nav'}  # 표시 이름만
 INTERNAL_DEFAULT = 'cd210'
 
 
