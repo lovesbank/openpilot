@@ -29,6 +29,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudg
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.k9_gap import target_gap_clear  # K9
 from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state, exit_keep_block  # K9
 from openpilot.selfdrive.carrot.k9_noo import HAND_TOWARD_S as K9_NOO_HAND_TOWARD_S, HAND_TOWARD_MAX_ANGLE as K9_NOO_HAND_MAX_ANGLE, FAR_DIST_M as K9_NOO_FAR_DIST_M  # K9(12-21)
 from openpilot.selfdrive.carrot.k9_noo import BEYOND_EDGE_M as K9_NOO_BEYOND_EDGE_M, BEYOND_EDGE_S as K9_NOO_BEYOND_EDGE_S, HAND_REARM_S as K9_NOO_HAND_REARM_S  # K9(12-21)
@@ -313,6 +314,8 @@ class DesireHelper:
     self._k9_onc_t = 0.0        # 바로 왼쪽이 마주 오는 차로라는 기억(초)
     self._k9_noo_against = 0    # NOO 이동 중 반대쪽으로 미는 힘이 이어진 주기 수
     self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
+    self.k9OvertakeFast = 0
+    self._k9_model = None
     self.k9AutoBlinker = 0          # 1: 차가 스스로 옮기거나 돌 때 깜빡이 요청(K9BL 표시)
     self.k9BlinkerNoChange = 0      # 1: 운전자 깜빡이만으로는 차로를 바꾸지 않음
     self._k9_bl_turn = BLINKER_NONE
@@ -383,6 +386,10 @@ class DesireHelper:
         self.k9AtcLeftAuto = self.params.get_int("K9AtcLeftAuto")
       except Exception:
         self.k9AtcLeftAuto = 0
+      try:
+        self.k9OvertakeFast = self.params.get_int("K9OvertakeFast")
+      except Exception:
+        self.k9OvertakeFast = 0
       try:
         self.k9AutoBlinker = self.params.get_int("K9AutoBlinker")
         self.k9BlinkerNoChange = self.params.get_int("K9BlinkerNoLaneChange")
@@ -835,6 +842,7 @@ class DesireHelper:
 
     # desire state from model
     self._check_desire_state(modeldata, carstate, self.maneuver_type)
+    self._k9_model = modeldata   # 옮길 차로 앞차 확인(카메라)용
     if self.lane_change_state != LaneChangeState.preLaneChange:
       self._k9_bl_fsm_t = 0.0   # 교차검증(12-22): 대기 상태를 벗어나면 '깜빡이 켜고 본 시간'을 버림(나중에 이어서 세지 않음)
 
@@ -1684,6 +1692,8 @@ class DesireHelper:
       ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
             side.lane_available and side.lane_change_available and not bsd and side.bsd_hold_counter == 0 and
             not side.side_object_detected and target_front_clear(radarState, left=left) and
+            # K9(12-22): 추월·복귀·취소는 옮길 차로 앞 간격을 더 엄하게(25m·1.2초, 도달 5초, 뒤 25m). 정지 차량 회피는 급하므로 원래 기준
+            (p.startswith("stopped:") or target_gap_clear(radarState, getattr(self, "_k9_model", None), carstate.vEgo, left)) and
             not carstate.steeringPressed and not other_lamp and (confirm or not same_lamp) and
             not getattr(carstate, 'cruiseCancelState', False))
       self._k9_avoid_wait = self._k9_avoid_wait + 1 if ok else 0
@@ -2156,6 +2166,7 @@ class DesireHelper:
       self._k9_avoid_dir = 'laneLeft' if self.lane_change_direction == LaneChangeDirection.left else 'laneRight'
     judge = self.k9_lead_avoid
     judge.cfg.mode = int(self.k9LeadAvoidMode)
+    judge.cfg.fast_margin = 20 / 3.6 if self.k9OvertakeFast > 0 and self.k9LeadAvoidMode >= 4 else 0.0
     if judge.cfg.mode <= 0 or not lateral_active:
       judge.manual(DT_MDL)
       self._k9_avoid_off_n += 1
@@ -2200,6 +2211,8 @@ class DesireHelper:
         road_limit_kph=int(carrotMan.nRoadLimitSpeed) if k9_road else 0, dist_to_turn_m=dist_turn,
         v_turn=(v_turn_kph * CV.KPH_TO_MS if v_turn_kph else 99.0),
         lead_status=bool(lead.status), lead_drel=float(lead.dRel), lead_vlead=float(lead.vLead), lead_prob=float(lead.modelProb),
+        lead_alead=float(getattr(lead, "aLeadK", 0.0) or 0.0),
+        lead_radar=bool(getattr(lead, "radar", False)), lead_track=int(getattr(lead, "radarTrackId", -1)),
         left_ok=l_ok, right_ok=r_ok, left_dashed=l_dash, right_dashed=r_dash,
         left_lead_status=l_lead is not None, left_lead_drel=float(l_lead.dRel) if l_lead else 0.0,
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,

@@ -28,6 +28,12 @@ class AvoidConfig:
   slow_confirm_s: float = 8.0       # 느린 상태가 이 시간 이상 이어져야 함
   slow_dist_max: float = 90.0       # 앞차가 이 거리 안에 있을 때만(실제로 막힌 상황)
   slow_min_vlead: float = 30 * KPH  # 이보다 느리면 정체로 보고 추월하지 않음
+  # K9(12-22, ssikssik에서 가져옴): 따라붙기 전에 미리 추월. 0이면 끔
+  fast_margin: float = 0.0          # 앞차가 기준 속도보다 이만큼 이상 느리면(켜면 20km/h)
+  fast_confirm_s: float = 0.8       # 이 시간 이어지면 8초를 기다리지 않고 요청
+  fast_dist_min: float = 25.0       # 앞차 거리 범위
+  fast_dist_max: float = 130.0
+  fast_alead_min: float = -1.5      # 앞차가 이보다 세게 감속 중이면(사고·정체 끝) 하지 않음
   left_gain_min: float = 10 * KPH   # 왼쪽 차선 앞차가 현재 앞차보다 이만큼 이상 빠르지 않으면 추월 안 함(차로 전체 정체)
   left_look_m: float = 120.0        # 왼쪽 차선 앞차를 볼 거리
   dashed_confirm_s: float = 8.0     # 옆 차선과의 경계선이 점선으로 이 시간 이상 이어져야 함(터널 안 실선이 4초간 점선으로 잘못 읽힌 사례 있음, 000001ea 3449~3453초)
@@ -81,6 +87,9 @@ class AvoidInput:
   lane_change_moving: bool = False # 차가 실제로 옆으로 옮기는 중(대기 단계 제외)
   lane_change_cancelled: bool = False  # 끝났지만 선을 넘은 뒤 취소된 것(진욱님이 되돌렸을 수 있음)
   exit_right: bool = False         # 다음 안내가 오른쪽 출구·분기·회전(거리는 dist_to_turn_m)
+  lead_alead: float = 0.0          # 앞차 가속도(m/s²)
+  lead_radar: bool = True          # 앞차를 레이더가 잡고 있음(카메라만 본 것이 아님)
+  lead_track: int = 0              # 레이더 물체 번호(바뀌면 다른 차)
 
 
 class LeadAvoidJudge:
@@ -88,6 +97,7 @@ class LeadAvoidJudge:
     self.cfg = cfg or AvoidConfig()
     self.stop_t = 0.0
     self.slow_t = 0.0
+    self.fast_t = 0.0
     self.cooldown = 0.0
     self.slow_cool = 0.0      # 취소된 추월을 바로 다시 하지 않게(정지 차량 회피는 막지 않음)
     self.pending = None       # 요청 후 상태기계 반응 대기 중인 방향
@@ -174,6 +184,13 @@ class LeadAvoidJudge:
             x.lead_vlead < v_ref - c.slow_margin)
     self.stop_t = self.stop_t + x.dt if stopped else 0.0
     self.slow_t = self.slow_t + x.dt if slow else 0.0
+    fast = (c.fast_margin > 0 and lead and not stopped and c.fast_dist_min <= x.lead_drel <= c.fast_dist_max and
+            x.lead_vlead >= c.slow_min_vlead and x.lead_vlead < v_ref - c.fast_margin and x.lead_alead >= c.fast_alead_min)
+    # 교차검증(12-22): 레이더가 잡은 같은 차가 이어져야 하고, 우리가 그 차보다 느리게 가는 중이면(시속 5 넘게) 하지 않음
+    fast = fast and x.lead_radar and x.lead_track >= 0 and x.v_ego >= x.lead_vlead - 5 * KPH
+    if x.lead_track != getattr(self, 'fast_track', None):
+      self.fast_t, self.fast_track = 0.0, x.lead_track
+    self.fast_t = self.fast_t + x.dt if fast else 0.0
 
     # 복귀 진행
     if self.ret is not None and self.ret.get('phase') == 'passing':
@@ -230,7 +247,7 @@ class LeadAvoidJudge:
       self.reason = self.reason or 'busy'
       return None
 
-    if self.slow_t >= c.slow_confirm_s:
+    if self.slow_t >= c.slow_confirm_s or self.fast_t >= c.fast_confirm_s:
       if not left_ok:  # 추월은 왼쪽으로만
         self.reason = 'slow_no_left'
         return None
@@ -265,5 +282,5 @@ class LeadAvoidJudge:
 
   def _emit(self, d):
     self.pending, self.pending_t = d, 0.0
-    self.stop_t = self.slow_t = 0.0
+    self.stop_t = self.slow_t = self.fast_t = 0.0
     return d if self.cfg.mode >= 2 else ('shadow:' + d)

@@ -174,6 +174,10 @@ PRESETS = [
     "K9AutoBlinker": 1,
     "K9BlinkerNoLaneChange": 1,
   }),
+  # 26: 2026-12-22 진욱님 지시(ssikssik 대조 6번): 느린 앞차에 따라붙기 전에 미리 추월. 조향 한도·조향비·선행 조향은 기본값(변화 없음)으로만 넣음.
+  (26, {
+    "K9OvertakeFast": 1,
+  }),
 ]
 
 
