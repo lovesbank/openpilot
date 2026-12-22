@@ -292,6 +292,8 @@ class DesireHelper:
     self._k9_mem_prev_lc = LaneChangeState.off
     # K9 NOO: 분기 5km 전부터 경로 쪽으로 미리 차로 옮기기 (0 끔, 1 기록만, 2 화면 예고 2초 뒤 차선변경 요청)
     self._k9_noo_frames = 0
+    self._k9_noo_move = False   # 지금 차선변경이 NOO가 시작한 것인지
+    self._k9_noo_against = 0    # NOO 이동 중 반대쪽으로 미는 힘이 이어진 주기 수
     self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
     self.k9NooMode = 0
     self.k9_noo = NooObserver()
@@ -881,6 +883,8 @@ class DesireHelper:
       # 기존 '원격 차선변경 요청'과 같은 경로로 넣는다. 옆 차·사각지대·차선 종류 확인은 그 경로가 다시 한다.
       remote = k9_noo_remote
       self._k9_noo_frames = int(1.0 / DT_MDL)
+      self._k9_noo_move = True
+      self._k9_noo_against = 0
     self._k9_prep_type = self._k9_city_lane_prep(carrotMan, v_ego)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
@@ -1052,8 +1056,26 @@ class DesireHelper:
       self.atc_repeat_crossed = self.next_lane_change = False
       self.lane_change_ll_prob = 1.0
 
+    # K9(12-22 교차검증): NOO가 시작한 차선변경은 분기 '준비' 단계라 위의 반대쪽 힘 확인에 안 걸렸음 → 반대로 밀면 멈춤
+    k9_noo_abort = False
+    if self._k9_noo_move:
+      if prev_lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+        to_left = self.lane_change_direction == LaneChangeDirection.left
+        to_right = self.lane_change_direction == LaneChangeDirection.right
+        against = carstate.steeringPressed and ((to_left and carstate.steeringTorque < 0) or (to_right and carstate.steeringTorque > 0))
+        self._k9_noo_against = self._k9_noo_against + 1 if against else 0
+        k9_noo_abort = self._k9_noo_against >= int(0.2 / DT_MDL)   # 손이 스치는 것과 구별(0.2초)
+      elif self._k9_noo_frames == 0:
+        self._k9_noo_move = False
+    if k9_noo_abort:
+      self._k9_noo_move = False
+      self.lane_change_ll_prob = 1.0
+      self.k9_noo.cool_t = max(self.k9_noo.cool_t, 10.0)   # 바로 다시 옮기지 않게
+      self.k9_noo.hand_notice_t = 0.0
+      self.k9_noo.notice = False
+
     # ───────────────────────── FSM ─────────────────────────
-    if cancel_atc_change or not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
+    if cancel_atc_change or k9_noo_abort or not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.turn_direction = TurnDirection.none
@@ -1551,10 +1573,12 @@ class DesireHelper:
       if dist > K9_NOO_FAR_DIST_M and int(getattr(carrotMan, "nRoadLimitSpeed", 0) or 0) < 80:
         highway = False   # 교차검증(12-21): 2km 밖은 제한속도 80 이상 도로에서만(시내 오른쪽 끝 차로=우회전·버스 차로 방지)
       bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
-      running = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+      # 차선변경 대기 중(preLaneChange)에도 예고 시간을 세지 않음: 대기가 풀린 뒤 예고 2초를 온전히(교차검증 12-22)
+      running = self.lane_change_state != LaneChangeState.off
       # K9(12-21 진욱님): 핸들 힘을 방향으로 나눔. 분기 쪽으로 미는 힘(직선, 1초 이상)=옮겨도 된다는 뜻 → 바로 시작,
-      # 반대쪽 힘·깜빡이·크게 꺾음(15도 넘게)·크루즈 취소 = 멈춤. openpilot 규약: steeringTorque 양수 = 왼쪽
-      other = (abs(carstate.steeringAngleDeg) > 15.0 or getattr(carstate, 'cruiseCancelState', False) or
+      # 반대쪽 힘·깜빡이·크게 꺾음(15도 넘게) = 멈춤. openpilot 규약: steeringTorque 양수 = 왼쪽
+      # K9(12-22 진욱님 "오토크루즈 해제해도 noo 자동하게"): 오토크루즈 취소 여부는 보지 않음(켜졌을 때와 똑같이 작동)
+      other = (abs(carstate.steeringAngleDeg) > 15.0 or
                carstate.leftBlinker or carstate.rightBlinker)
       toward = bool(carstate.steeringPressed and not other and abs(carstate.steeringAngleDeg) < K9_NOO_HAND_MAX_ANGLE and
                     ((left and carstate.steeringTorque > 0) or (not left and carstate.steeringTorque < 0)))
@@ -1566,6 +1590,10 @@ class DesireHelper:
       self._k9_noo_hand_t = (getattr(self, "_k9_noo_hand_t", 0.0) + DT_MDL) if (toward and armed) else 0.0
       # 교차검증 2차: 손 힘으로 시작한 뒤 계속 밀고 있으면 '손 있음'으로 멈춤(손을 0.4초 떼야 다시 판단)
       hand_block = bool(other or (carstate.steeringPressed and not toward) or (carstate.steeringPressed and not armed))
+      # 예고가 떠 있을 때 반대로 밀면 '취소'(교차검증 12-22: 예전에는 잠깐 미뤄졌다가 다시 시작함)
+      if noo.notice and carstate.steeringPressed and ((left and carstate.steeringTorque < 0) or (not left and carstate.steeringTorque > 0)):
+        noo.cool_t = max(noo.cool_t, 10.0)
+        noo.hand_notice_t = 0.0
       noo.update(DT_MDL, atc_type, dist, highway, bool(lateral_active), running,
                  bool(earlier_exit), self._is_last_lane(side), int(side.lane_line_info_raw), int(side.lane_exist_count.counter),
                  bool(side.lane_available and side.lane_change_available), bsd, int(side.bsd_hold_counter),

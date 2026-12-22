@@ -232,3 +232,93 @@ def test_edge_evidence_restarts_after_lane_change(monkeypatch):
     assert d.k9_noo.beyond_t == 0.0                  # 옮긴 직후 한 번으로는 증거 안 됨
   finally:
     CM = saved
+
+
+def test_works_the_same_with_cruise_cancelled(monkeypatch):
+  """K9(12-22 진욱님): 오토크루즈를 취소해도 켜졌을 때와 똑같이 작동. 핸들 보조가 꺼졌거나 반대쪽으로 밀면 시작 안 함."""
+  import openpilot.selfdrive.controls.lib.desire_helper as dh
+  monkeypatch.setattr(dh, "target_front_clear", lambda rs, left: True)
+  monkeypatch.setattr(DesireHelper, "_is_last_lane", staticmethod(lambda side: False))
+
+  def run(cancel, n=70, lat=True, **k):
+    c, d = _cs(**k), _dh()
+    c.cruiseCancelState = cancel
+    return ["laneRight" == d._k9_noo_observe(c, CM, RS, lat, False) for _ in range(n)]
+
+  on, off = run(False), run(True)
+  assert on == off and 58 <= off.index(True) <= 62                    # 예고 포함 약 3초
+  assert run(True, torque=-1.0, pressed=True) == run(False, torque=-1.0, pressed=True)
+  assert not any(run(True, 200, torque=1.0, pressed=True))            # 반대쪽(왼쪽) 힘
+  assert not any(run(True, 200, lat=False))                           # 핸들 보조 꺼짐
+
+
+def test_notice_is_shown_when_cruise_is_off():
+  """예고는 오토크루즈가 꺼진 상태(selfdrived disabled)에서도 화면·소리로 나와야 함."""
+  from openpilot.cereal import log
+  from openpilot.selfdrive.selfdrived.events import EVENTS, ET
+  from openpilot.selfdrive.selfdrived.state import StateMachine
+  shown_when_disabled = StateMachine().current_alert_types
+  name = log.OnroadEvent.EventName
+  for ev in (name.k9NooLeft, name.k9NooRight):
+    types = [t for t in EVENTS[ev] if t in shown_when_disabled]
+    assert types == [ET.PERMANENT]
+    assert EVENTS[ev][ET.PERMANENT].audible_alert != 0
+
+
+def _full(monkeypatch, torque_after=None, frames=99):
+  """update() 전체를 돌려 NOO 요청 → 차선변경 시작 → (반대쪽 힘) 을 확인."""
+  from openpilot.cereal import log
+  S, D = log.LaneChangeState, log.LaneChangeDirection
+  h = DesireHelper()
+  h._update_params_periodic = lambda: None
+  h._process_sides = lambda *a: None
+  h._check_desire_state = lambda *a: None
+  h.laneChangeNeedTorque = h.laneChangeBsd = h.laneLineCheck = 0
+  s = h.right
+  s.lane_available = s.lane_change_available_geom = s.lane_change_available = True
+  s.edge_available = s.side_object_detected = False
+  s.dist_to_edge_far, s.bsd_hold_counter, s.lane_line_info_mod = 2.0, 0, 0
+  s.lane_line_info_edge_detect = s.lane_change_available_released = s.lane_available_trigger = s.lane_appeared = False
+  s.lane_exist_count.counter = 40
+  req = iter([None] * 5 + ["laneRight"])
+  h._k9_noo_observe = lambda *a: next(req, None)
+  cm = N(atcType="fork right prepare", carrotCmdIndex=0, carrotCmd="", carrotArg="", xDistToTurn=1500, nRoadLimitSpeed=100)
+  out = []
+  for i in range(60):
+    t = torque_after if torque_after is not None and 25 <= i < 25 + frames else 0.0
+    cs = N(canValid=True, leftBlinker=False, rightBlinker=False, vEgo=25.0, aEgo=0.0, trailerConnected=False, cruiseCancelState=True,
+           brakePressed=False, steeringTorque=t, steeringPressed=t != 0.0, steeringAngleDeg=0.0, leftBlindspot=False, rightBlindspot=False)
+    h.update(cs, N(), True, 0.5, cm, N())
+    out.append(h.lane_change_state)
+  return out, S, D, h
+
+
+def test_noo_move_runs_and_opposite_torque_aborts_when_cancelled(monkeypatch):
+  out, S, D, h = _full(monkeypatch)
+  assert out[24] == S.laneChangeStarting and out[-1] == S.laneChangeStarting
+  out, S, D, h = _full(monkeypatch, torque_after=1.0)       # 오른쪽으로 가는 중 왼쪽(양수)으로 밂
+  assert out[24] == S.laneChangeStarting and all(x == S.off for x in out[29:])
+  assert h.lane_change_direction == D.none and h.k9_noo.cool_t > 0
+  out, S, D, h = _full(monkeypatch, torque_after=-1.0)      # 같은 쪽으로 미는 힘은 멈추지 않음
+  assert out[-1] == S.laneChangeStarting
+  out, S, D, h = _full(monkeypatch, torque_after=1.0, frames=2)   # 0.1초 스친 힘은 무시
+  assert out[-1] == S.laneChangeStarting
+
+
+def test_opposite_push_during_notice_cancels_and_pre_state_does_not_eat_notice(monkeypatch):
+  import openpilot.selfdrive.controls.lib.desire_helper as dh
+  from openpilot.cereal import log
+  monkeypatch.setattr(dh, "target_front_clear", lambda rs, left: True)
+  monkeypatch.setattr(DesireHelper, "_is_last_lane", staticmethod(lambda side: False))
+  d = _dh()
+  assert not any(_step(d, _cs()) for _ in range(30)) and d.k9_noo.notice
+  _step(d, _cs(torque=1.0, pressed=True), 5)
+  assert not any(_step(d, _cs()) for _ in range(180))     # 9초 동안 다시 시작 안 함
+  d = _dh()
+  d.lane_change_state = log.LaneChangeState.preLaneChange
+  _step(d, _cs(), 60)
+  assert not d.k9_noo.notice
+  d.lane_change_state = log.LaneChangeState.off
+  out = [(_step(d, _cs()), d.k9_noo.notice) for _ in range(70)]
+  i = [x[0] for x in out].index("laneRight")
+  assert sum(x[1] for x in out[:i]) >= 38                 # 예고 약 2초
