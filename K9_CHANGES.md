@@ -461,7 +461,8 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 주의: 처음 고르면 부팅 때 컴파일로 최대 10분 걸릴 수 있음(주차·와이파이에서). 주행 중 모델 오류 시에는 자동 복귀가 없음(scarab과 같음)
 - 검증: check.sh 통과, 웹 시험 871개, K-model 시험 29개 통과. 콤마 3X 실제 속도·실차 주행은 아직 안 함
 
-### 2026-12-22 모델 이름 정리 (k9-kmodel 브랜치)
-- 무엇: 목록은 k9-scarab(기본), K9-scarab-nav 둘. K9-scarab-nav = K-model Nav(진욱님 지정 이름, Scarab 모델이 아님). "k9-scarab (분리 실행)"은 뺌.
-- 이 브랜치는 lovesbank에만 둠. k9-scarab의 K-model 되돌리기는 기록만 합쳐서(파일은 그대로) 앞으로 k9-scarab을 합쳐도 K-model이 지워지지 않게 함.
-- 확인: check.sh, 모델 선택 시험 통과. 콤마 3X 속도·실차 확인 없음.
+### 2026-12-22 모델 목록 정리: k9-scarab 한 브랜치에 Scarab + K-model
+- 무엇: 내부 모델 목록은 k9-scarab(기본)과 K9-scarab-nav 둘. K9-scarab-nav = K-model Nav(진욱님 지정 이름, Scarab 모델이 아님). "k9-scarab (분리 실행)"은 목록에서 뺌(코드는 남김, 골라 둔 기기는 기본값으로 돌아감).
+- K-model은 k-model.onnx 파일이 있을 때만 목록에 나옴. lovesbanks/openpilot으로 매일 복사할 때 이 파일(71MB)만 빼므로 거기서는 k9-scarab 하나만 보임(진욱님 선택).
+- 같은 날 잠시 K-model을 k9-kmodel 브랜치로 분리했다가 다시 합침.
+- 확인: check.sh, 모델 선택 시험(파일 있을 때·없을 때) 통과. 콤마 3X 속도·실차 확인 없음.

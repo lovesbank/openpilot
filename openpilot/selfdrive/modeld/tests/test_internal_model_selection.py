@@ -7,6 +7,10 @@ from openpilot.common import big_model_catalog as catalog
 from openpilot.selfdrive.modeld import internal_model, cheddar_model, cheddar_runtime
 
 
+# lovesbanks 복사본에는 K-model 파일이 없음
+needs_k_model = pytest.mark.skipif(not catalog.K_MODEL_FILE.is_file(), reason='k-model.onnx 없음')
+
+
 @pytest.fixture
 def with_scarab_worker(monkeypatch):
   # K9: 분리 실행은 목록에서 뺐지만 코드는 남아 있어 시험에서만 넣어 확인
@@ -15,7 +19,7 @@ def with_scarab_worker(monkeypatch):
 
 def test_k9_choices_and_retired_scarab_worker(monkeypatch, tmp_path):
   monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
-  assert list(catalog.INTERNAL) == ['cd210', 'k-model']
+  assert list(catalog.INTERNAL) == (['cd210', 'k-model'] if catalog.K_MODEL_FILE.is_file() else ['cd210'])
   with pytest.raises(ValueError):
     catalog.select_internal('scarab')
   catalog.atomic_json(tmp_path / 'internal-selection.json', {'selected': 'scarab'})  # 예전에 골라 둔 기기
@@ -51,7 +55,7 @@ def test_internal_selection_is_independent_and_frozen(with_scarab_worker, monkey
   assert catalog.preferences()['selected'] == 'light-speed-2'
 
 
-@pytest.mark.parametrize('key', ['scarab', 'k-model'])
+@pytest.mark.parametrize('key', ['scarab', pytest.param('k-model', marks=needs_k_model)])
 def test_bad_artifact_uses_cd210_for_rest_of_boot(with_scarab_worker, monkeypatch, tmp_path, key):
   monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
   catalog.select('springbock')
@@ -72,6 +76,7 @@ def test_bad_artifact_uses_cd210_for_rest_of_boot(with_scarab_worker, monkeypatc
   assert catalog.internal_id(pending=True) == key
 
 
+@needs_k_model
 def test_k_model_internal_only(monkeypatch, tmp_path):
   from openpilot.selfdrive.modeld import model_library
   monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
