@@ -1839,6 +1839,15 @@ class DesireHelper:
                  hand_block, hand_toward=self._k9_noo_hand_t >= K9_NOO_HAND_TOWARD_S,
                  traffic=traffic, learned_here=learned_here, beyond=beyond,
                  navi=navi_exit_state(getattr(self, "k9_navi_trusted", None), left, dist) if self.k9NooNavi > 0 else "")
+      # K9(12-23) 틈 만들기(carrot_serv)용 표시. 마주 오는 차로는 '옆 차'와 구분하고, 차선변경 대기 중이면 왜 기다리는지 붙임
+      if oncoming:
+        for why in (":SIDE", ":BSD", ":FRONT"):
+          noo.log = noo.log.replace(why, ":ONC", 1)
+      elif (self.lane_change_state == LaneChangeState.preLaneChange and (":LC" in noo.log or ":COOL" in noo.log) and
+            self.lane_change_direction == (LaneChangeDirection.left if left else LaneChangeDirection.right) and
+            int(side.lane_line_info_raw) == 0 and bool(side.lane_available) and not self._is_last_lane(side)):
+        busy = bsd or side.bsd_hold_counter > 0 or side.side_object_detected or not target_front_clear(radarState, left=left)
+        noo.log += ":WAIT" if busy else ":RDY"
       if self.k9AutoBlinker > 0 and self.k9NooMode >= 2 and noo.ok_t > 0 and self._k9_bl_pre_block <= 0.0:
         # K9(12-22 진욱님): 미리 차로 옮기기도 깜빡이를 켜고 2초 본 뒤 옮김(조건이 깨지면 처음부터)
         self._k9_bl_pre, self._k9_bl_pre_hold = (BLINKER_LEFT if left else BLINKER_RIGHT), int(0.5 / DT_MDL)
@@ -2079,12 +2088,14 @@ class DesireHelper:
       hug.reset()
       return 0.0
     try:
-      side = 1 if self.atc_type == "fork right" else -1 if self.atc_type == "fork left" else 0
+      # 왼쪽은 시작 거리(도로마다 160~350m)보다 먼저인 '준비' 단계에서도 400m부터 붙음. 운전자가 취소한 분기(canceled)는 제외
+      side = 1 if self.atc_type == "fork right" else -1 if self.atc_type in ("fork left", "fork left prepare") else 0
       st = self.right if side > 0 else self.left
       blind = bool(carstate.rightBlindspot if side > 0 else carstate.leftBlindspot)
       allowed = (bool(lateral_active) and not carstate.steeringPressed and side != 0 and
                  self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
-                 not blind and not st.side_object_detected and st.bsd_hold_counter == 0)
+                 not blind and not st.side_object_detected and st.bsd_hold_counter == 0 and
+                 not (side < 0 and self._k9_onc_t > 0.0))   # 왼쪽이 마주 오는 차로면 붙지 않음
       lines = modeldata.laneLines
       return float(hug.update(DT_MDL, float(carstate.vEgo), side, float(getattr(carrotMan, "xDistToTurn", 0)), allowed,
                               (list(lines[1].x), list(lines[1].y)), (list(lines[2].x), list(lines[2].y)),
