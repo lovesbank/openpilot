@@ -5696,6 +5696,22 @@
     },
     {
       "group": "조향일반",
+      "name": "CcncLaneTypeDetection",
+      "title": "K9 차선 색 인식 기록(1)",
+      "descr": "0:끔\n1:초당 5번 2:초당 10번 3:초당 20번\n콤마 카메라로 양쪽 차선의 색(흰색/노란색)과 종류(점선/실선)를 읽어 주행 로그에 기록만 함. 주행 판단에는 아직 쓰지 않음(정확도·콤마 부담을 로그로 확인한 뒤 연결). 콤마가 느려지거나 경고가 뜨면 0으로 끄기. 바꾼 뒤 다음 주행부터 적용. ssikssik 포크에서 가져옴(다른 차 카메라로 학습한 모델, K9 검증 전)",
+      "egroup": "LAT",
+      "etitle": "K9 lane colour recognition, record only(1)",
+      "edescr": "0 off, 1/2/3: 5/10/20 Hz. Reads lane colour and type from the comma camera and only records it.",
+      "cgroup": "转向",
+      "ctitle": "K9 lane colour recognition(1)",
+      "cdescr": "0 off, 1/2/3: 5/10/20 Hz, record only",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "SteerRatioHighSpeedRate",
       "title": "K9 고속 조향비 배율(100)",
       "descr": "100:변화 없음. 시속 40부터 150까지 조향비에 이 배율을 고르게 적용(예: 120 → 시속 95에서 1.1배, 150에서 1.2배). 시속 40 이하(교차로 회전)는 그대로라 저속과 고속을 따로 맞출 수 있음. 범위 밖 값은 무시. ssikssik 포크에서 가져옴",
