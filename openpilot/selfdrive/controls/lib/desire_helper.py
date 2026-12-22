@@ -256,6 +256,11 @@ class DesireHelper:
     # K9 앞차 회피 판단부
     self.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=0))
     self._k9_prev_lc = LaneChangeState.off
+    self._k9_avoid_dir = ''     # 지금(또는 방금 끝난) 차선변경 방향
+    self._k9_avoid_crossed = False   # 지금 차선변경에서 차선을 이미 넘었는지
+    self._k9_avoid_cancelled = False
+    self._k9_avoid_off_n = 0         # 핸들 보조가 꺼져 있던 주기 수
+    self._k9_avoid_done = False      # 끝났는데 아직 판단부에 알리지 못함(핸들 보조가 잠깐 끊긴 때)
     self.k9AvoidLog = ""
     self._k9_log_frames = 0
     self.k9Prompt = ""          # 예: "slow:laneLeft" (selfdrived가 알림으로 표시)
@@ -1967,18 +1972,40 @@ class DesireHelper:
       edge.reset()
       return 0.0
 
+  def _k9_drop_return_prompt(self):
+    """K9(12-22): 복귀 추적이 끝났으면(직접 운전 등) 떠 있던 복귀·취소 알림도 거둠. 남겨 두면 1초 뒤 스스로 옮김."""
+    if self._k9_prompt_frames > 0 and self.k9_lead_avoid.ret is None and self.k9Prompt.startswith(("return:", "cancel:")):
+      self._k9_prompt_frames = 0
+
   def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
     """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""
     lc = self.lane_change_state
     if lc != LaneChangeState.off:
       self._k9_prompt_frames = 0  # 레버로 차선 변경이 시작되면 알림 종료
     self._k9_prompt_frames = max(0, self._k9_prompt_frames - 1)
-    done = self._k9_prev_lc == LaneChangeState.laneChangeFinishing and lc == LaneChangeState.off
+    # K9(12-22): 깜빡이·경로 요청이 켜진 채 끝나면 off가 아니라 preLaneChange로 감(원본 상태기계) → 이것도 '끝남'
+    # 차선을 이미 넘은 뒤 반대 힘 등으로 취소된 것도 차로는 바뀐 것이므로 '끝남'
+    moving = lc in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    if not moving and (self._k9_prev_lc == LaneChangeState.laneChangeFinishing or
+                       (self._k9_prev_lc == LaneChangeState.laneChangeStarting and self._k9_avoid_crossed)):
+      self._k9_avoid_done = True
+      # 선만 넘고 취소됐거나, 옮기던 쪽과 반대로 밀고 있으면 '물린 것'으로 봄
+      push_back = carstate.steeringPressed and (carstate.steeringTorque < 0 if self._k9_avoid_dir == 'laneLeft' else carstate.steeringTorque > 0)
+      self._k9_avoid_cancelled = bool(self._k9_prev_lc == LaneChangeState.laneChangeStarting or push_back)
     self._k9_prev_lc = lc
+    self._k9_avoid_crossed = moving and self.crossing.since >= 0.0
+    if moving and self.lane_change_direction != LaneChangeDirection.none:
+      self._k9_avoid_dir = 'laneLeft' if self.lane_change_direction == LaneChangeDirection.left else 'laneRight'
     judge = self.k9_lead_avoid
     judge.cfg.mode = int(self.k9LeadAvoidMode)
     if judge.cfg.mode <= 0 or not lateral_active:
+      judge.manual(DT_MDL)
+      self._k9_avoid_off_n += 1
+      if self._k9_avoid_off_n * DT_MDL >= 1.0:
+        self._k9_avoid_done = False    # 오래된 '끝남'을 나중에 알리지 않음
+      self._k9_drop_return_prompt()
       return None
+    self._k9_avoid_off_n = 0
     try:
       cfg = judge.cfg
       dist_turn = float(carrotMan.xDistToTurn) if carrotMan.xTurnInfo > 0 else 99999.0
@@ -1986,6 +2013,10 @@ class DesireHelper:
       j_dist = getattr(carrotMan, 'vehicleNaviJunctionDistance', 0)
       if j_type and j_dist >= 0:
         dist_turn = min(dist_turn, float(j_dist))
+      # xTurnInfo 2·4 = 오른쪽 회전·분기(1·3 왼쪽, 나머지는 톨게이트·목적지 등)
+      # 가까운 합류점·왼쪽 분기가 함께 있어도 오른쪽 출구가 2km 안이면 인정(둘 중 하나라도)
+      exit_right = bool((int(carrotMan.xTurnInfo) in (2, 4) and float(carrotMan.xDistToTurn) < cfg.turn_block_m) or
+                        (j_type == 1 and getattr(carrotMan, 'vehicleNaviJunctionSide', 0) == 2 and 0 <= j_dist < cfg.turn_block_m))
       v_turn_kph = abs(carrotMan.vTurnSpeed)
 
       def side_info(side, objs, blindspot):
@@ -2015,10 +2046,14 @@ class DesireHelper:
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,
         right_lead_status=r_lead is not None, right_lead_drel=float(r_lead.dRel) if r_lead else 0.0,
         right_lead_vlead=float(r_lead.vLead) if r_lead else 0.0,
-        lane_change_idle=(lc == LaneChangeState.off), lane_change_done=done,
+        lane_change_idle=(lc == LaneChangeState.off), lane_change_done=self._k9_avoid_done,
+        lane_change_dir=self._k9_avoid_dir, lane_change_moving=moving, exit_right=exit_right,
+        lane_change_cancelled=self._k9_avoid_cancelled,
         driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
         blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))
       out = judge.update(x)
+      self._k9_avoid_done = False
+      self._k9_drop_return_prompt()
     except Exception as e:
       self.k9AvoidLog = f"K9AV:ERR:{type(e).__name__}"
       self._k9_log_frames = int(2.0 / DT_MDL)
@@ -2035,6 +2070,7 @@ class DesireHelper:
       if not out.startswith('shadow:'):
         self.k9Prompt = judge.reason          # slow:laneLeft / stopped:laneLeft / stopped:laneRight / return:laneRight
         self._k9_prompt_frames = int(8.0 / DT_MDL)
+        self._k9_avoid_wait = 0               # K9(12-22): 알림이 바뀌면 '1초 이어서 안전' 확인을 처음부터
     return None
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,
