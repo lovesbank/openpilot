@@ -14,6 +14,51 @@ FRESH_NS = 250_000_000
 LEFT, RIGHT = 1, 2
 
 
+DRIVE_NS = 118_000_000_000   # 판다 한도 120초보다 조금 짧게(신호 대기 포함)
+REST_NS = 1_100_000_000      # 판다는 1초 동안 요청이 없어야 다시 허용
+DRIVER_REST_NS = 2_000_000_000
+TEST_OK_FRAMES = 40          # 주차 시험을 끝까지 보냈다고 볼 신호 수
+OWN_FRAMES = 250             # 차가 켠 깜빡이를 운전자 깜빡이로 세지 않는 시간(carstate 100Hz 기준 2.5초)
+
+
+def _clean(stock):
+  """운전자 레버·비상등이 켜져 있으면 None. 아니면 등 표시를 뺀 순정 신호(차가 우리 신호를 따라 되돌려 준 표시 제거)."""
+  if len(stock) != 8 or stock[4] & 0x06 or stock[5] & 0x06:
+    return None
+  data = bytearray(stock)
+  data[2] &= ~0x18 & 0xFF
+  data[7] &= ~0xC0 & 0xFF
+  return data
+
+
+OWN_CAP_FRAMES = 1000        # 마지막으로 보낸 뒤 10초가 지나면 더는 가리지 않음
+OWN_REARM_FRAMES = 100       # 그 안에 등이 계속 깜빡이면(원터치 3·5·7회 등) 1초씩 더 가림
+
+
+class OwnLamp:
+  """차가 스스로 켠 깜빡이를 운전자 깜빡이로 세지 않게 가림(쪽마다 따로). carstate가 100Hz로 부름.
+  운전자가 그쪽 레버를 실제로 올리면 바로 풀고, 비상등이면 가리지 않음."""
+
+  def __init__(self):
+    self.mask = [0, 0]
+    self.cap = [0, 0]
+
+  def sent(self, side):
+    self.mask[side - 1], self.cap[side - 1] = OWN_FRAMES, OWN_CAP_FRAMES
+
+  def update(self, raw, lamp_l, lamp_r):
+    lamps = [lamp_l, lamp_r]
+    for k, lever in ((0, 0x04), (1, 0x02)):
+      self.mask[k], self.cap[k] = max(0, self.mask[k] - 1), max(0, self.cap[k] - 1)
+      if len(raw) != 8 or raw[5] & lever:
+        self.mask[k] = self.cap[k] = 0
+      elif self.mask[k] > 0 and self.cap[k] > 0 and lamps[k]:
+        self.mask[k] = max(self.mask[k], OWN_REARM_FRAMES)
+      if self.mask[k] > 0 and self.cap[k] > 0 and not raw[4] & 0x06:
+        lamps[k] = 0
+    return lamps[0], lamps[1]
+
+
 def frame(stock, side, lamp):
   data = bytearray(stock)
   data[5] |= 0x04 if side == LEFT else 0x02
@@ -32,6 +77,9 @@ class K9BlinkerTest:
     self.armed = False
     self.side = 0
     self.start = self.last = 0
+    self.sent = 0
+    self.echo = 0
+    self.passed = 0           # 3초 시험을 끝까지 보냄: 1 = 차가 등을 켰다고 표시함, 2 = 표시 없음(계기판만이거나 반응 없음)
 
   def update(self, selection, now, stock, stock_ts, parked):
     if selection not in (LEFT, RIGHT):
@@ -39,16 +87,55 @@ class K9BlinkerTest:
       return []
     if self.armed:
       self.armed = False
-      self.side, self.start, self.last = selection, now, 0
+      self.side, self.start, self.last, self.sent, self.echo = selection, now, 0, 0, 0
     # 운전자 레버·비상등이 켜지면 바로 끝
-    idle = len(stock) == 8 and not (stock[4] & 0x06 or stock[5] & 0x06)
-    if selection != self.side or not parked or not idle or stock_ts <= 0 or not 0 <= now - stock_ts <= FRESH_NS or now - self.start >= TRIAL_NS:
+    clean = _clean(stock)
+    over = now - self.start >= TRIAL_NS
+    if self.side and clean is not None and stock[2 if self.side == LEFT else 7] & (0x08 if self.side == LEFT else 0x40):
+      self.echo += 1            # 차(BCM)가 자기 신호에 그쪽 등을 켰다고 표시함 = 차가 우리 신호를 받아들임
+    if self.side and over and self.sent >= TEST_OK_FRAMES:
+      self.passed = 1 if self.echo >= 2 else 2
+    if selection != self.side or not parked or clean is None or stock_ts <= 0 or not 0 <= now - stock_ts <= FRESH_NS or over:
       self.side = 0
       return []
     if self.last and now - self.last < PERIOD_NS:
       return []
     self.last = now
-    clean = bytearray(stock)
-    clean[2] &= ~0x18 & 0xFF     # 차가 우리 신호를 따라 켜서 되돌려 준 등 표시는 빼고 새로 만듦
-    clean[7] &= ~0xC0 & 0xFF
+    self.sent += 1
+    return [frame(clean, self.side, (now - self.start) // HALF_NS % 2 == 0)]
+
+
+class K9AutoBlinker:
+  """주행(D단) 중 차가 스스로 옮기거나 도는 쪽 깜빡이. side 0이면 바로 멈춤. 운전자 레버·비상등이 항상 우선."""
+
+  def __init__(self):
+    self.side = 0
+    self.start = self.last = self.session = 0
+    self.rest_until = 0
+    self.spent = False        # 한 요청을 118초 다 썼음: 요청이 한 번 꺼져야 다시 켬(끝없이 켜 두지 않음)
+
+  def update(self, side, now, stock, stock_ts, drive):
+    clean = _clean(stock)
+    if side not in (LEFT, RIGHT):
+      self.spent = False
+    elif self.spent:
+      return []
+    if clean is None:            # 운전자가 켬: 2초 쉬고 다시 판단
+      self.side, self.rest_until = 0, now + DRIVER_REST_NS
+      return []
+    if side not in (LEFT, RIGHT) or not drive or stock_ts <= 0 or not 0 <= now - stock_ts <= FRESH_NS:
+      self.side = 0
+      return []
+    if now < self.rest_until:
+      return []
+    if side != self.side:
+      if not self.last or now - self.last >= REST_NS:
+        self.session = now
+      self.side, self.start = side, now
+    if now - self.session >= DRIVE_NS:      # 판다 한도 전에 스스로 멈춤
+      self.side, self.rest_until, self.last, self.spent = 0, now + REST_NS, 0, True
+      return []
+    if self.last and now - self.last < PERIOD_NS:
+      return []
+    self.last = now
     return [frame(clean, self.side, (now - self.start) // HALF_NS % 2 == 0)]

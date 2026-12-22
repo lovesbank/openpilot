@@ -18,6 +18,7 @@ from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd, ev4_lane_position
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
+from opendbc.car.hyundai.k9_blinker_test import OwnLamp
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams, CAMERA_SCC_CAR, HyundaiExtFlags, \
                                        HyundaiSafetyFlags, EV_MODE_ACTIVE_VALUES, EV_MODE_STATUS_ADDR, EV_MODE_STATUS_DLC, EV_MODE_STATUS_MSG, \
                                        EV_MODE_STATUS_SIGNAL
@@ -336,6 +337,7 @@ class CarState(CarStateBase):
                                  "CRUISE_BUTTONS"
     self.is_metric = False
     self.k9_cgw1_raw, self.k9_cgw1_ts = b"", 0   # 주차 깜빡이 시험용
+    self.k9_own_lamp = OwnLamp()   # 차가 스스로 켠 깜빡이를 운전자 깜빡이로 세지 않게 가림
     self.buttons_counter = 0
 
     # for generic CAN parsing
@@ -896,8 +898,9 @@ class CarState(CarStateBase):
     ret.steeringAngleDeg = cp.vl["SAS11"]["SAS_Angle"]
     ret.steeringRateDeg = cp.vl["SAS11"]["SAS_Speed"]
     ret.yawRate = cp.vl["ESP12"]["YAW_RATE"]
-    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(
-      50, cp.vl["CGW1"]["CF_Gway_TurnSigLh"], cp.vl["CGW1"]["CF_Gway_TurnSigRh"])
+    # K9(12-22): 차가 스스로 켠 깜빡이는 운전자 깜빡이로 세지 않음 → 한 차로 더 옮기는 것 방지(등이 깜빡이는 동안 계속, 최대 10초)
+    lamp_l, lamp_r = self.k9_own_lamp.update(bytes(cp.dat.get(0x541, b"")), cp.vl["CGW1"]["CF_Gway_TurnSigLh"], cp.vl["CGW1"]["CF_Gway_TurnSigRh"])
+    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, lamp_l, lamp_r)
     ret.steeringTorque = cp.vl["MDPS12"]["CR_Mdps_StrColTq"]
     ret.steeringTorqueEps = cp.vl["MDPS12"]["CR_Mdps_OutTq"]
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > self.params.STEER_THRESHOLD, 5)

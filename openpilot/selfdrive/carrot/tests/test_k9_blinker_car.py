@@ -63,7 +63,7 @@ def test_flag_only_on_k9_legacy():
   assert not any(c.safetyParam & HyundaiSafetyFlags.K9_BLINKER_TEST for c in CP.safetyConfigs)
 
 
-def _run(gear, wheel=0, select=2, engaged=False):
+def _run(gear, wheel=0, select=2, engaged=False, echo=False):
   ci, _ = _interface(CAR.KIA_K9)
   c = structs.CarControl()
   c.enabled = engaged
@@ -75,7 +75,10 @@ def _run(gear, wheel=0, select=2, engaged=False):
     if i % 2 == 0 and gear is not None:
       msgs.append((0x367, bytes([0, 0, 0, 0, gear, 0, 0, 0]), 0))
     if i % 10 == 0:
-      msgs.append((CGW1, IDLE, 0))
+      stock = bytearray(IDLE)
+      if echo and sent and (i // 35) % 2 == 0:
+        stock[7] |= 0x40           # 차가 우리 신호를 따라 오른쪽 등을 켰다고 표시
+      msgs.append((CGW1, bytes(stock), 0))
     ci.update([(t, msgs)])
     if i == 60:
       Params().put_int("K9BlinkerTest", select)      # 차 쪽은 0.5초마다 설정을 다시 읽음
@@ -94,3 +97,64 @@ def test_k9_sends_three_seconds_only_when_parked():
   assert _run(None) == []                                        # 기어 신호가 없으면 안 보냄
   assert _run(0, wheel=20) == []                                 # 바퀴가 구르면 안 보냄
   assert _run(0, engaged=True) == []                             # 자율주행 켜짐
+
+
+def _drive(left, right, park_ok=1, auto=1, gear=5, lever=False, stop=400, tail=0):
+  """D단 주행 중: carControl이 깜빡이를 요청하면 차 쪽이 보내는지, carState 깜빡이는 어떻게 보이는지."""
+  Params().put_int("K9BlinkerParkOk", park_ok)
+  Params().put_int("K9AutoBlinker", auto)
+  ci, _ = _interface(CAR.KIA_K9)
+  c = structs.CarControl()
+  c.leftBlinker, c.rightBlinker = left, right
+  cc, none = c.as_reader(), structs.CarControl().as_reader()
+  drive = bytes.fromhex("03 04 80 88 c0 00 10 05")
+  t, sent, seen = 0, 0, False
+  for i in range(400 + tail):
+    t += 10_000_000
+    msgs = [(0x386, (900).to_bytes(2, 'little') * 4, 0)]
+    if i % 2 == 0:
+      msgs.append((0x367, bytes([0, 0, 0, 0, gear, 0, 0, 0]), 0))
+    if i % 10 == 0:
+      stock = bytearray(drive)
+      if sent and (i // 35) % 2 == 0 and (i < stop + tail):
+        stock[2] |= 0x08            # 차가 우리 신호를 따라 왼쪽 등을 켬(멈춘 뒤에도 tail 동안 계속 깜빡임)
+      if lever:
+        stock[5] |= 0x04
+        stock[2] |= 0x08
+      msgs.append((CGW1, bytes(stock), 0))
+    cs = ci.update([(t, msgs)])
+    seen = seen or bool(cs.leftBlinker)
+    _, out = ci.apply(cc if i < stop else none, t)
+    sent += sum(m[0] == CGW1 for m in out)
+  Params().put_int("K9BlinkerParkOk", 0)
+  Params().put_int("K9AutoBlinker", 0)
+  return sent, seen
+
+
+def test_k9_auto_blinker_while_driving():
+  sent, seen = _drive(True, False)
+  assert sent > 30 and not seen                    # 보내고, 차가 켠 등은 운전자 깜빡이로 안 보임
+  assert _drive(False, False)[0] == 0              # 요청 없음
+  assert _drive(True, True)[0] == 0                # 양쪽 요청은 무시
+  assert _drive(True, False, park_ok=0)[0] == 0    # 주차 시험을 아직 안 함
+  assert _drive(True, False, park_ok=2)[0] == 0    # 주차 시험에서 차가 등을 켰다고 표시하지 않았음
+  assert _drive(True, False, park_ok=2, auto=2)[0] > 30   # 진욱님이 눈으로 확인하고 2로 켬
+  assert _drive(True, False, park_ok=0, auto=2)[0] == 0   # 시험을 한 번도 안 했으면 2여도 안 됨
+  sent, seen = _drive(True, False, stop=330, tail=500)    # 요청이 끝난 뒤에도 등이 5초 더 깜빡여도 운전자 깜빡이로 안 보임
+  assert sent > 5 and not seen
+  assert _drive(True, False, auto=0)[0] == 0       # 설정 끔
+  assert _drive(True, False, gear=7)[0] == 0 and _drive(True, False, gear=0)[0] == 0   # R, P
+  sent, seen = _drive(True, False, lever=True)
+  assert sent == 0 and seen                        # 운전자가 레버를 올리면 안 보내고, 운전자 깜빡이로 보임
+
+
+def test_parked_test_result_decides_auto_blinker():
+  Params().put_int("K9BlinkerParkOk", 0)
+  assert _run(0)                                             # 끝까지 보냈지만 차가 등 표시를 안 함
+  assert Params().get_int("K9BlinkerParkOk") == 2
+  assert _run(0, echo=True)                                  # 차가 등을 켰다고 표시함
+  assert Params().get_int("K9BlinkerParkOk") == 1
+  assert _run(0)                                             # 한 번 확인됐으면 유지
+  assert Params().get_int("K9BlinkerParkOk") == 1
+  Params().put_int("K9BlinkerParkOk", 0)
+  assert _run(0, wheel=20) == [] and Params().get_int("K9BlinkerParkOk") == 0

@@ -169,6 +169,11 @@ PRESETS = [
     "CustomSteerMax": 409,
     "K9LatIWarm": 1,
   }),
+  # 25: 2026-12-22 진욱님 지시: 차가 스스로 옮기거나 돌 때 깜빡이 자동(주차 시험을 한 번 한 뒤부터), 깜빡이만으로 차로 바꾸기 없앰.
+  (25, {
+    "K9AutoBlinker": 1,
+    "K9BlinkerNoLaneChange": 1,
+  }),
 ]
 
 

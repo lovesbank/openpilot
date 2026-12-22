@@ -57,7 +57,7 @@ def test_right_frame_matches_the_real_k9_lamp():
   assert f == (0x541, LAMP_R, 0)
 
 
-@pytest.mark.parametrize("kw", (dict(gear=5), dict(gear=6), dict(gear=7), dict(wheel=1), dict(stock=None),
+@pytest.mark.parametrize("kw", (dict(gear=6), dict(gear=7), dict(wheel=1), dict(stock=None),
                                 dict(stock=bytes.fromhex("03 00 80 88 c0 02 00 45")),    # 운전자 레버
                                 dict(stock=bytes.fromhex("03 00 80 88 c2 00 00 05"))))   # 비상등
 def test_blocked_when_not_parked_or_driver_uses_lamps(kw):
@@ -79,7 +79,7 @@ def test_blocked_while_engaged_without_flag_and_in_other_modes():
 
 
 def test_held_frame_dropped_if_state_changes_before_sending():
-  for kw in (dict(gear=5), dict(wheel=3), dict(stock=bytes.fromhex("03 00 80 88 c0 04 00 05"))):
+  for kw in (dict(gear=6), dict(wheel=3), dict(stock=bytes.fromhex("03 00 80 88 c0 04 00 05"))):
     p = Panda()
     p.step()
     assert p.tx(frame(IDLE, RIGHT, True))
@@ -157,3 +157,129 @@ def test_host_frames_pass_panda_for_whole_trial():
         asked += 1
         passed += p.tx(m)
     assert asked == passed and asked > 40 and 26 <= out <= 31, (asked, passed, out)
+
+
+DRIVE = bytes.fromhex("03 04 80 88 c0 00 10 05")      # K9 로그 000001f8-25, 주행 중 평소 신호
+
+
+def test_driving_in_d_is_allowed_engaged_or_not_and_moving():
+  for allowed in (False, True):
+    p = Panda()
+    p.s.set_controls_allowed(allowed)
+    p.step(gear=5, wheel=900, stock=DRIVE)
+    assert p.tx(frame(DRIVE, LEFT, True))
+    assert p.step(50_000, gear=5, wheel=900, stock=DRIVE) == frame(DRIVE, LEFT, True)[1]
+
+
+@pytest.mark.parametrize("kw", (dict(gear=7), dict(gear=6), dict(gear=0, wheel=900), dict(gear=5, stock=None),
+                                dict(gear=5, stock=bytes.fromhex("03 04 80 88 c0 02 10 45")),    # 운전자 레버
+                                dict(gear=5, stock=bytes.fromhex("03 04 80 88 c2 00 10 05"))))   # 비상등
+def test_driving_blocked_in_r_n_rolling_p_or_driver_lamps(kw):
+  p = Panda()
+  kw = dict(dict(wheel=900, stock=DRIVE), **kw)
+  p.step(**kw)
+  assert not p.tx(frame(DRIVE, RIGHT, True))
+  p = Panda()                                   # 같은 조건에서 D단이면 통과(위 거절이 다른 이유가 아님을 확인)
+  p.step(gear=5, wheel=900, stock=DRIVE)
+  assert p.tx(frame(DRIVE, RIGHT, True))
+
+
+def test_driving_stops_when_gear_signal_goes_stale_or_leaves_d():
+  p = Panda()
+  p.step(gear=5, wheel=900, stock=DRIVE)
+  assert p.tx(frame(DRIVE, RIGHT, True))
+  assert p.step(50_000, gear=7, wheel=900, stock=DRIVE) is None        # 보내기 직전에 R로 바뀜
+  p = Panda()
+  p.step(gear=5, wheel=900, stock=DRIVE)
+  p.now += 300_000
+  p.s.set_timer(p.now)
+  p.rx(CGW1, DRIVE)                                                    # 기어 신호만 0.3초 끊김
+  assert not p.tx(frame(DRIVE, RIGHT, True))
+
+
+def test_driving_limit_120_seconds_then_rearm_after_a_second():
+  p = Panda()
+  p.step(gear=5, wheel=900, stock=DRIVE)
+  t = 0
+  while t < 119_000_000:
+    assert p.tx(frame(DRIVE, RIGHT, True)), t
+    p.step(50_000, gear=5, wheel=900, stock=DRIVE)
+    t += 50_000
+  for _ in range(40):                                                  # 120초를 넘기면 계속 요청해도 막힘
+    p.step(50_000, gear=5, wheel=900, stock=DRIVE)
+    ok = p.tx(frame(DRIVE, RIGHT, True))
+  assert not ok
+  for _ in range(22):
+    p.step(50_000, gear=5, wheel=900, stock=DRIVE)                     # 1.1초 쉼
+  assert p.tx(frame(DRIVE, RIGHT, True))
+
+
+def test_auto_blinker_host_side():
+  from opendbc.car.hyundai.k9_blinker_test import DRIVE_NS, K9AutoBlinker
+  b, now = K9AutoBlinker(), 1_000_000_000
+  assert b.update(0, now, DRIVE, now, True) == []
+  assert b.update(LEFT, now, DRIVE, now, False) == []                  # D단이 아님
+  assert b.update(LEFT, now, DRIVE, now - 400_000_000, True) == []     # 순정 신호가 오래됨
+  out = b.update(LEFT, now, DRIVE, now, True)
+  assert out == [frame(DRIVE, LEFT, True)]
+  assert b.update(LEFT, now + 10_000_000, DRIVE, now + 10_000_000, True) == []          # 0.06초 간격
+  lit = bytes.fromhex("03 04 88 88 c0 00 10 05")                                        # 차가 따라 켠 왼쪽 등 표시
+  t = now + 400_000_000
+  assert b.update(LEFT, t, lit, t, True) == [frame(DRIVE, LEFT, False)]                 # 0.35초 뒤 꺼짐 차례, 등 표시는 빼고 만듦
+  lever = bytes.fromhex("03 04 80 88 c0 02 10 45")
+  t += 100_000_000
+  assert b.update(LEFT, t, lever, t, True) == []                                        # 운전자 레버 → 멈춤
+  t += 1_000_000_000
+  assert b.update(LEFT, t, DRIVE, t, True) == []                                        # 2초 쉼
+  t += 1_100_000_000
+  assert b.update(LEFT, t, DRIVE, t, True)
+  start, sent = t, []                                                                   # 오래 켜 두면 118초에서 멈추고, 요청이 한 번 꺼져야 다시 켬
+  while t - start < DRIVE_NS + 20_000_000_000:
+    t += 10_000_000
+    if b.update(LEFT, t, DRIVE, t, True):
+      sent.append(t)
+  assert DRIVE_NS - 200_000_000 <= sent[-1] - start <= DRIVE_NS
+  assert b.update(0, t, DRIVE, t, True) == []
+  t += 1_200_000_000
+  assert b.update(LEFT, t, DRIVE, t, True)
+
+
+def test_own_lamp_mask():
+  from opendbc.car.hyundai.k9_blinker_test import OwnLamp
+  lit_l, lit_r = bytes.fromhex("03 04 88 88 c0 00 10 05"), bytes.fromhex("03 04 80 88 c0 00 10 45")
+  o = OwnLamp()
+  assert o.update(lit_l, 1, 0) == (1, 0)                       # 보낸 적 없으면 그대로(운전자 깜빡이)
+  o.sent(LEFT)
+  assert o.update(lit_l, 1, 0) == (0, 0)
+  assert o.update(lit_r, 0, 1) == (0, 1)                       # 다른 쪽은 안 가림
+  # 보내기를 멈춘 뒤에도 등이 계속 깜빡이면(원터치 5·7회) 계속 가림, 10초가 한도
+  seen = [o.update(lit_l if (i // 35) % 2 == 0 else DRIVE, 1 if (i // 35) % 2 == 0 else 0, 0)[0] for i in range(1300)]
+  assert not any(seen[:950]) and any(seen[1010:])
+  # 등이 꺼진 채 2.5초가 지나면 풀림
+  o = OwnLamp()
+  o.sent(LEFT)
+  for _ in range(260):
+    o.update(DRIVE, 0, 0)
+  assert o.update(lit_l, 1, 0) == (1, 0)
+  # 왼쪽을 켜다가 바로 오른쪽으로 바꿔도 왼쪽 등의 남은 깜빡임은 계속 가림(교차검증 12-22)
+  o = OwnLamp()
+  o.sent(LEFT)
+  o.update(lit_l, 1, 0)
+  o.sent(RIGHT)
+  assert o.update(bytes.fromhex("03 04 88 88 c0 00 10 45"), 1, 1) == (0, 0)
+  # 운전자가 그쪽 레버를 올리면 바로 풀림, 비상등은 가리지 않음
+  assert o.update(bytes.fromhex("03 04 88 88 c0 04 10 05"), 1, 0) == (1, 0)
+  o.sent(LEFT)
+  assert o.update(bytes.fromhex("03 04 88 88 c2 00 10 45"), 1, 1) == (1, 1)
+
+
+def test_auto_blinker_frames_pass_panda_while_driving():
+  from opendbc.car.hyundai.k9_blinker_test import K9AutoBlinker
+  p, b, ok = Panda(), K9AutoBlinker(), 0
+  for i in range(600):
+    got = p.step(10_000, gear=5, wheel=900, stock=DRIVE if i % 10 == 0 else None)
+    ok += got is not None
+    ns = p.now * 1000
+    for m in b.update(RIGHT, ns, DRIVE, ns, True):
+      assert p.tx(m)
+  assert ok >= 55

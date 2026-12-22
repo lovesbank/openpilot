@@ -71,14 +71,15 @@ static const PedalInterceptorLimits HYUNDAI_RAY_PEDAL_INTERCEPTOR_LIMITS = {
   .driver_threshold1 = 272U, .driver_threshold2 = 513U,
 };
 
-// ---- K9 깜빡이 주차 시험(2026-12-22, 시험 브랜치 k9-blinker-test 전용) ----
-// Idea and frame layout from ssikssik/openpilot carrot-ssikssik (MIT). Parked only; there is no driving path here.
+// ---- K9 깜빡이: 주차 시험(P단·정차·비인게이지, 3초) + 주행 자동 점등(D단, 한 번에 120초까지)(2026-12-22) ----
+// Idea and frame layout from ssikssik/openpilot carrot-ssikssik (MIT).
 // A forged CGW1 (0x541) equal to the car's own newest one except for the lever side and that side's lamp bit is held
 // and sent right behind the next stock CGW1, so it never starts together with the BCM's own 10 Hz frame.
 #define K9_BLINKER_MAX_AGE_US 250000U   // gear, wheels and stock CGW1 must all be this fresh
-#define K9_BLINKER_TRIAL_US 3000000U    // one trial; re-armed only after 1 s without any request
+#define K9_BLINKER_TRIAL_US 3000000U    // parked: one trial; re-armed only after 1 s without any request
+#define K9_BLINKER_DRIVE_US 120000000U  // gear D: one session (waiting at a turn included), same re-arm rule
 static struct {
-  bool enabled, stock_valid, park, still, active, cutoff, asked, held;
+  bool enabled, stock_valid, park, drive, still, active, cutoff, asked, held;
   uint8_t stock[8];
   uint32_t stock_ts, gear_ts, wheel_ts, trial_ts, ask_ts, held_ts;
   CANPacket_t pkt;
@@ -93,6 +94,10 @@ static bool k9_blinker_parked(uint32_t now) {
   return !controls_allowed && !relay_malfunction && k9_blinker.park && k9_blinker.still &&
          (get_ts_elapsed(now, k9_blinker.gear_ts) <= K9_BLINKER_MAX_AGE_US) &&
          (get_ts_elapsed(now, k9_blinker.wheel_ts) <= K9_BLINKER_MAX_AGE_US);
+}
+
+static bool k9_blinker_driving(uint32_t now) {
+  return !relay_malfunction && k9_blinker.drive && (get_ts_elapsed(now, k9_blinker.gear_ts) <= K9_BLINKER_MAX_AGE_US);
 }
 
 // msg = stock frame + lever side (byte 5: 0x04 left, 0x02 right) + optionally that side's lamp (byte 2 0x08 / byte 7 0x40).
@@ -123,6 +128,7 @@ static void k9_blinker_rx(const CANPacket_t *to_push) {
       k9_blinker.stock_ts = now;
     } else if (addr == 0x367) {  // LVR12 CF_Lvr_Gear, P = 0 (K9 rlog 000001f8)
       k9_blinker.park = (GET_BYTE(to_push, 4) & 0xFU) == 0U;
+      k9_blinker.drive = (GET_BYTE(to_push, 4) & 0xFU) == 5U;   // D = 5 (K9 rlog)
       k9_blinker.gear_ts = now;
     } else if (addr == 0x386) {  // WHL_SPD11: all four wheels exactly zero
       k9_blinker.still = true;
@@ -144,10 +150,11 @@ static bool k9_blinker_tx(const CANPacket_t *msg) {
   }
   k9_blinker.asked = true;
   k9_blinker.ask_ts = now;
-  if (k9_blinker.active && (get_ts_elapsed(now, k9_blinker.trial_ts) >= K9_BLINKER_TRIAL_US)) {
+  bool driving = k9_blinker_driving(now);
+  if (k9_blinker.active && (get_ts_elapsed(now, k9_blinker.trial_ts) >= (driving ? K9_BLINKER_DRIVE_US : K9_BLINKER_TRIAL_US))) {
     k9_blinker.cutoff = true;
   }
-  bool ok = k9_blinker.enabled && !k9_blinker.cutoff && k9_blinker.stock_valid && k9_blinker_parked(now) &&
+  bool ok = k9_blinker.enabled && !k9_blinker.cutoff && k9_blinker.stock_valid && (driving || k9_blinker_parked(now)) &&
             (GET_BUS(msg) == 0) && (GET_LEN(msg) == 8) &&
             (get_ts_elapsed(now, k9_blinker.stock_ts) <= K9_BLINKER_MAX_AGE_US) &&
             k9_blinker_fits(msg, k9_blinker.stock);
@@ -171,7 +178,7 @@ static bool k9_blinker_rx_tx(const CANPacket_t *to_push, CANPacket_t *to_send) {
     uint32_t now = microsecond_timer_get();
     k9_blinker.held = false;
     // everything is checked again against the stock frame it rides behind
-    send = k9_blinker.enabled && k9_blinker_parked(now) && (GET_LEN(to_push) == 8) &&
+    send = k9_blinker.enabled && (k9_blinker_driving(now) || k9_blinker_parked(now)) && (GET_LEN(to_push) == 8) &&
            (get_ts_elapsed(now, k9_blinker.held_ts) < 150000U) && k9_blinker_fits(&k9_blinker.pkt, to_push->data);
     if (send) {
       *to_send = k9_blinker.pkt;
