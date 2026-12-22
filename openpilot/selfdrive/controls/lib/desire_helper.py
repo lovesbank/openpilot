@@ -293,6 +293,13 @@ class DesireHelper:
     # K9 NOO: 분기 5km 전부터 경로 쪽으로 미리 차로 옮기기 (0 끔, 1 기록만, 2 화면 예고 2초 뒤 차선변경 요청)
     self._k9_noo_frames = 0
     self._k9_noo_move = False   # 지금 차선변경이 NOO가 시작한 것인지
+    self._k9_onc_n = 0          # 바로 왼쪽에 마주 오는 차가 이어서 보인 주기 수
+    self._k9_onc_ids = {}       # 레이더 물체 번호별로 8~60m에서 마주 오던 주기 수(가까이서 갑자기 생긴 헛것 거르기)
+    self._k9_onc_same_n = 0     # 왼쪽에 같은 방향 차가 이어서 보인 주기 수
+    self._k9_onc_latch = False  # 이번 왼쪽 요청(깜빡이·경로)은 끝날 때까지 막음
+    self._k9_onc_prev_lc = LaneChangeState.off
+    self._k9_onc_block = False  # 이번 주기에 위 이유로 막았는지(기록용)
+    self._k9_onc_t = 0.0        # 바로 왼쪽이 마주 오는 차로라는 기억(초)
     self._k9_noo_against = 0    # NOO 이동 중 반대쪽으로 미는 힘이 이어진 주기 수
     self._k9_avoid_wait = 0       # 정지 차량 회피 알림이 이어진 주기 수
     self.k9NooMode = 0
@@ -875,6 +882,7 @@ class DesireHelper:
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
     earlier_exit = self._earlier_exit(carstate, carrotMan)
+    self._k9_update_oncoming_left(radarState)
     k9_noo_remote = self._k9_noo_observe(carstate, carrotMan, radarState, lateral_active, earlier_exit)
     self._k9_noo_frames = max(0, self._k9_noo_frames - 1)
     if k9_avoid_remote and remote is None and not driver_enabled and not self.tesla_auto_signals:
@@ -902,6 +910,11 @@ class DesireHelper:
     blinker_state = driver_st if driver_enabled else atc_st
     self._update_turn_done(carstate, blinker_state, carrotMan)
 
+    # K9(12-22 교차검증): 막기는 이번 왼쪽 요청이 끝날 때까지 유지(깜빡이를 켜 둔 채 10초가 지나 늦게 움직이는 것 방지)
+    if not (desire_enabled and blinker_state == BLINKER_LEFT):
+      self._k9_onc_latch = False
+    elif self._k9_onc_t > 0:
+      self._k9_onc_latch = True
     # 선택된 side (FSM은 이 side만 참고)
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None
     atc_lane_change_requested = (
@@ -1258,6 +1271,11 @@ class DesireHelper:
                 # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
                 if right_atc_lane_change and side.lane_line_info_raw != 0 and not self._k9_city_solid:
                   can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)
+              # K9(12-22): 바로 왼쪽에 방금 마주 오는 차가 지나갔으면 그쪽은 중앙선 너머 → 깜빡이(좌회전용)·자동으로는 안 옮김.
+              # 왼쪽으로 핸들을 밀면 그대로 시작(운전자 뜻)
+              if can_start and self._k9_onc_latch and not torque_applied:
+                can_start = False
+                self._k9_onc_block = True
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
                 # Reserve our lamp before publishing its intent. A delayed blink must never become driver input.
                 self.boundary_indicator.own(time.monotonic(), blinker_state)
@@ -1437,6 +1455,8 @@ class DesireHelper:
       k9_parts.append(self.k9_noo.log)
     if self._k9_city_solid and self.lane_change_state != LaneChangeState.off:
       k9_parts.append("K9CITY:SOLID")   # 시내 실선 넘기 조건으로 차로 옮기는 중
+    if self._k9_onc_block:
+      k9_parts.append("K9ONC:L")   # 왼쪽이 마주 오는 차로라 옮기지 않음
     if self._k9_prep_type:
       k9_parts.append(f"K9CITY:PREP:{self._k9_prep_side}")   # 직진 경로인데 지금 차로가 경로에 안 맞아 미리 옮기는 중
     if self.k9NooMode >= 2 and self.k9_noo.notice:
@@ -1535,6 +1555,36 @@ class DesireHelper:
     except Exception:
       self._k9_avoid_wait = 0
     return None
+
+  def _k9_update_oncoming_left(self, radarState):
+    """K9(12-22) 바로 왼쪽 차로가 마주 오는 차로인지 레이더로 기억(10초). 000001fd-8: 좌회전 차로에서 왼쪽 깜빡이를 켜자
+    노란 중앙선 너머로 차선변경이 시작된 일(운전자가 막음) 방지. K9 카메라는 선 색을 모르고 가끔 실선을 점선으로 읽음.
+    - 25m 안(커브 오차 적음), 옆 1.5~6.5m(한 차로 건너 반대 차로는 7m 넘음), 시속 10 넘게 마주 오는 물체가 3주기 이어지면 기억.
+      그 물체가 8~60m에서부터 5주기 넘게 마주 왔어야 함(교차검증: 차 바로 옆에서 갑자기 생기는 레이더 헛것 거름)
+    - 왼쪽 40m 안에 같은 방향 차가 0.5초 이어지거나 차선변경을 끝까지 마치면 지움(중간에 취소한 것은 안 지움)"""
+    self._k9_onc_block = False
+    self._k9_onc_t = max(0.0, self._k9_onc_t - DT_MDL)
+    prev, self._k9_onc_prev_lc = self._k9_onc_prev_lc, self.lane_change_state
+    try:
+      ids, seen = {}, False
+      for p in (self.k9_live_tracks.points if self.k9_live_tracks is not None else ()):
+        d, y, away = float(p.dRel), float(p.yRel), float(p.vLead) < -10 / 3.6
+        if not away or not 0.0 < d < 60.0:
+          continue
+        n = self._k9_onc_ids.get(p.trackId, 0) + (d > 8.0)
+        ids[p.trackId] = n
+        seen |= n >= 5 and d < 25.0 and 1.5 < y < 6.5
+      self._k9_onc_ids = ids
+      self._k9_onc_n = self._k9_onc_n + 1 if seen else 0
+      same = not seen and side_traffic([o for o in radarState.leadsLeft if abs(float(o.dRel)) < 40.0], True)
+      self._k9_onc_same_n = self._k9_onc_same_n + 1 if same else 0
+      if (self._k9_onc_same_n >= int(0.5 / DT_MDL) or
+          (prev == LaneChangeState.laneChangeFinishing and self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange))):
+        self._k9_onc_n, self._k9_onc_t, self._k9_onc_latch = 0, 0.0, False
+      elif self._k9_onc_n >= 3:
+        self._k9_onc_t = 10.0
+    except Exception:
+      self._k9_onc_n, self._k9_onc_ids, self._k9_onc_same_n = 0, {}, 0
 
   def _k9_noo_observe(self, carstate, carrotMan, radarState, lateral_active, earlier_exit):
     """K9 NOO. 모드 1은 기록만, 모드 2는 시작 순간에 'laneLeft'/'laneRight'를 돌려준다. 분기 안내가 없으면 바로 끝난다."""
