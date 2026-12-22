@@ -325,3 +325,26 @@ def test_route_wait_does_not_carry_over_or_skip_gates():
   gap = lambda i: "none" if base + 30 <= i < base + 130 else "fork right"   # noqa: E731
   again = _fsm(1, None, atc=gap, autobl=1, n=base + 150, **_EXIT)
   assert again == [] or again[0] >= base + 130 + 38
+
+
+def test_blinker_first_only_when_the_lamp_is_really_sent():
+  """교차검증(12-22): 주차 시험 전(또는 차가 등 표시를 안 한 경우)에는 깜빡이 자동을 꺼진 것으로 봄 → 깜빡이 없이 2초 만에 옮기지 않음."""
+  class P:
+    def __init__(self, **kw):
+      self.kw = kw
+
+    def get_int(self, k):
+      return self.kw.get(k, 0)
+
+    def __getattr__(self, n):
+      return lambda *a, **k: 0
+  for auto, park, nochange, want in ((1, 0, 1, (0, 1)), (1, 2, 0, (0, 0)), (1, 1, 0, (1, 1)), (2, 2, 0, (2, 1)), (2, 0, 0, (0, 0)), (0, 1, 1, (0, 1))):
+    dh = DesireHelper()
+    dh.params = P(K9AutoBlinker=auto, K9BlinkerParkOk=park, K9BlinkerNoLaneChange=nochange)
+    dh.frame = 0
+    for name in ("params_count", "_params_frame", "param_read_counter"):
+      if hasattr(dh, name):
+        setattr(dh, name, 0)
+    for _ in range(400):
+      dh._update_params_periodic()
+    assert (dh.k9AutoBlinker, dh.k9BlinkerNoChange) == want, (auto, park, nochange)

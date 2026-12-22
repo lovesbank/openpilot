@@ -395,6 +395,14 @@ class DesireHelper:
         self.k9BlinkerNoChange = self.params.get_int("K9BlinkerNoLaneChange")
       except Exception:
         self.k9AutoBlinker = self.k9BlinkerNoChange = 0
+      # 교차검증(12-22): 깜빡이가 실제로 나가는 조건(차 쪽 carcontroller와 같음)일 때만 '깜빡이 먼저 2초'를 씀.
+      # 주차 시험 전이거나 시험에서 차가 등을 켰다고 표시하지 않았으면 깜빡이 자동은 꺼진 것으로 보고 원래 시점(알림 5초 등)대로 함
+      try:
+        k9_park_ok = self.params.get_int("K9BlinkerParkOk")
+      except Exception:
+        k9_park_ok = 0
+      if not ((self.k9AutoBlinker == 1 and k9_park_ok == 1) or (self.k9AutoBlinker >= 2 and k9_park_ok >= 1)):
+        self.k9AutoBlinker = 0
       if self.k9AutoBlinker > 0:
         self.k9BlinkerNoChange = 1   # 교차검증(12-22): 차가 깜빡이를 켜는 동안에는 깜빡이만으로 옮기는 기능을 반드시 끔(연달아 옮김 방지)
       try:

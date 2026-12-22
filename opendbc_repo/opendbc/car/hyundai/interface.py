@@ -198,7 +198,7 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.hyundaiLegacy)]
         print("$$$Legacy Safety Model")
         if candidate == CAR.KIA_K9:
-          ret.safetyConfigs[0].safetyParam |= HyundaiSafetyFlags.K9_BLINKER_TEST.value  # 시험 브랜치 전용: 주차 깜빡이 시험
+          ret.safetyConfigs[0].safetyParam |= HyundaiSafetyFlags.K9_BLINKER_TEST.value  # K9 전용: 주차 깜빡이 시험
       else:
         ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.hyundai, 0)]
 
