@@ -86,6 +86,11 @@ def test_turn_starts_near_and_holds_until_wheel_returns():
   # 운전자가 반대쪽을 켜면 안 켬
   dh = _dh()
   assert dh._k9_blinker_side(_cs(left=True), _cm("turn right", 20.0), True) == BLINKER_NONE
+  # 회전 지점을 지나 직진해 버렸는데 안내가 남아 있으면 8초 뒤 끔(교차검증 12-22)
+  dh = _dh()
+  assert dh._k9_blinker_side(_cs(), _cm("turn left", 10.0), True) == BLINKER_LEFT
+  out = [dh._k9_blinker_side(_cs(), _cm("turn left", -10.0), True) for _ in range(int(9.0 / DT_MDL))]
+  assert out[int(7.0 / DT_MDL)] == BLINKER_LEFT and out[-1] == BLINKER_NONE
 
 
 def test_fork_near_the_split_only():

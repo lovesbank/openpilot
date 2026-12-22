@@ -1566,9 +1566,10 @@ class DesireHelper:
         angle = float(carstate.steeringAngleDeg) * (1.0 if self._k9_bl_turn == BLINKER_LEFT else -1.0)
         self._k9_bl_turned = self._k9_bl_turned or angle > 45.0
         same = turn and here == self._k9_bl_turn
-        self._k9_bl_hold = 0.0 if same else self._k9_bl_hold + DT_MDL
+        # 회전 지점을 지났는데 돌지 않은 채 안내만 남아 있는 시간도 셈(그냥 직진해 버린 경우 끝없이 켜 두지 않음)
+        self._k9_bl_hold = 0.0 if same and (dist > 0 or self._k9_bl_turned) else self._k9_bl_hold + DT_MDL
         # 아직 돌기 전이면 안내가 0.5초 넘게 끊겨야 끔(거리 값이 한 번 튀는 것으로 깜빡이지 않게)
-        done = angle < 25.0 if self._k9_bl_turned and not (same and dist > 0) else self._k9_bl_hold > 0.5
+        done = angle < 25.0 if self._k9_bl_turned and not (same and dist > 0) else self._k9_bl_hold > (8.0 if same else 0.5)
         if done or self._k9_bl_hold > 15.0:
           self._k9_bl_turn, self._k9_bl_turned = BLINKER_NONE, False
       side = self._k9_bl_turn or (here if fork else BLINKER_NONE)

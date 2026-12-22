@@ -78,7 +78,7 @@ class K9BlinkerTest:
     self.side = 0
     self.start = self.last = 0
     self.sent = 0
-    self.echo = 0
+    self.echo, self.echo_ts, self.pre_lit = 0, 0, False
     self.passed = 0           # 3초 시험을 끝까지 보냄: 1 = 차가 등을 켰다고 표시함, 2 = 표시 없음(계기판만이거나 반응 없음)
 
   def update(self, selection, now, stock, stock_ts, parked):
@@ -87,11 +87,15 @@ class K9BlinkerTest:
       return []
     if self.armed:
       self.armed = False
-      self.side, self.start, self.last, self.sent, self.echo = selection, now, 0, 0, 0
+      self.side, self.start, self.last, self.sent, self.echo, self.pre_lit = selection, now, 0, 0, 0, False
     # 운전자 레버·비상등이 켜지면 바로 끝
     clean = _clean(stock)
     over = now - self.start >= TRIAL_NS
-    if self.side and clean is not None and stock[2 if self.side == LEFT else 7] & (0x08 if self.side == LEFT else 0x40):
+    lamp_bit = clean is not None and stock[2 if self.side == LEFT else 7] & (0x08 if self.side == LEFT else 0x40)
+    if self.side and lamp_bit and not self.sent:
+      self.pre_lit = True       # 우리가 보내기 전부터 켜져 있던 등은 증거가 아님
+    if self.side and lamp_bit and self.sent and not self.pre_lit and stock_ts != self.echo_ts:
+      self.echo_ts = stock_ts   # 새로 받은 순정 신호마다 한 번만 셈
       self.echo += 1            # 차(BCM)가 자기 신호에 그쪽 등을 켰다고 표시함 = 차가 우리 신호를 받아들임
     if self.side and over and self.sent >= TEST_OK_FRAMES:
       self.passed = 1 if self.echo >= 2 else 2
