@@ -405,6 +405,13 @@ class SelfdriveD:
     except Exception:
       pass
 
+    # K9(12-24): 카메라가 차선을 놓침
+    try:
+      if " |K9CAMP:" in self.sm['modelV2'].meta.desireLog:
+        self.events.add(EventName.k9CamPoor)
+    except Exception:
+      pass
+
     # K9: 경로 차선변경(진출·회전 준비)이 1초 넘게 대기 중이면 화면에 알림
     try:
       k9_atc = str(self.sm['carrotMan'].atcType) if self.sm.alive['carrotMan'] else ''

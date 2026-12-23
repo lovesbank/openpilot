@@ -198,18 +198,22 @@ def main():
     print('로그 없음'); return
   route = a.only or routes[-1]
   fs = [f for f in files if K.seg_name(f).startswith(route)]
-  segs, turns = [], []
+  segs, turns, cmp = [], [], []
   for f in fs:
     try:
       segs.append(seg_pass(f)); turns.append(K.cmd_turns(f, a))
     except Exception as x:
       print('읽기 실패', K.seg_name(f), type(x).__name__, str(x)[:80])
+    try:
+      cmp.append(K.cmd_compare(f, a))
+    except Exception as x:
+      print('운전 비교 실패', K.seg_name(f), type(x).__name__, str(x)[:80])
   if not segs:
     print('읽은 구간 없음'); return
   o = build(route, segs, turns)
   d = os.path.join(K.OUT, 'check'); os.makedirs(d, exist_ok=True)
   json.dump(o, open(os.path.join(d, route + '.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
-  md = to_md(o)
+  md = to_md(o) + '\n\n## 콤마와 내 운전 비교\n' + '\n'.join(K.compare_lines(cmp))
   open(os.path.join(d, route + '.md'), 'w', encoding='utf-8').write(md)
   print(md); print(f'\n저장: {d}/{route}.md')
 

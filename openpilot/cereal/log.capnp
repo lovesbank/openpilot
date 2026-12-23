@@ -179,6 +179,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     k9NooLeft @142;
     k9NooRight @143;
     k9MergeLeft @144;
+    k9CamPoor @145;
 
     soundsUnavailableDEPRECATED @47;
   }

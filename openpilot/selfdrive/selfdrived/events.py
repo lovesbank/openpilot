@@ -1216,6 +1216,13 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.userPrompt, AlertSize.mid,
       Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
   },
+  # K9(12-24) 카메라가 내 차로 양쪽 선을 모두 놓침(2초 넘게)
+  EventName.k9CamPoor: {
+    ET.PERMANENT: Alert(
+      "차선이 잘 안 보입니다", "핸들을 잡아 주세요",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
   EventName.k9ExitWaitLeft: {
     ET.WARNING: Alert(
       "왼쪽 이동 준비 중", "차로가 열리고 안전하면 자동으로 이동합니다",

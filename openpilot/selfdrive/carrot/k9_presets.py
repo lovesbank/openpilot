@@ -211,6 +211,12 @@ PRESETS = [
     "K9TurnSpeedAuto": 1,
     "AutoTurnControlHighwaySpeed": 80,
   }),
+  # 32: 2026-12-24 진욱님 "다 만들어": 시내 회전 차로 미리 가기, 카메라가 차선을 놓치면 알림, 합류 차 비켜 주기
+  (32, {
+    "K9TurnLaneMode": 2,
+    "K9CamPoorMode": 2,
+    "K9MergeYieldMode": 2,
+  }),
 ]
 
 
