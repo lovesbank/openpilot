@@ -29,6 +29,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
+from openpilot.selfdrive.controls.lib.desire_lib.k9_lane_keep import RampCenter, TruckShift  # K9(12-23)
 from openpilot.selfdrive.controls.lib.desire_lib.k9_color_road import ColorRoad  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_merge import MergeAssist  # K9
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
@@ -287,6 +288,10 @@ class DesireHelper:
     self.k9_turn_mem = None      # 처음 필요할 때 한 번만 읽음
     self._k9_turn_log = 0
     self.k9_turn_early = 0.0     # modeld가 저속 회전 조향 계산에 씀(초). 왼쪽 회전 -, 오른쪽 회전 +
+    self.k9TruckShift = self.k9RampMemMode = 0   # 화물차 옆 비켜 가기, 램프 가운데 잡기 기억(0 끔, 1 기록만, 2 적용)
+    self.k9_truck = TruckShift()
+    self._k9_keep_dk = 0.0
+    self.k9_ramp = None          # 처음 필요할 때 한 번만 읽음
     self.k9MergeMode = 0
     self.k9_merge = MergeAssist()
     self._k9_merge_own = False   # 지금 차선변경이 합류가 시작한 것인지
@@ -417,8 +422,10 @@ class DesireHelper:
       try:
         self.k9TurnMemMode = self.params.get_int("K9TurnMemMode")
         self.k9MergeMode = self.params.get_int("K9MergeMode")
+        self.k9TruckShift = self.params.get_int("K9TruckShift")
+        self.k9RampMemMode = self.params.get_int("K9RampMemMode")
       except Exception:
-        self.k9TurnMemMode = self.k9MergeMode = 0
+        self.k9TurnMemMode = self.k9MergeMode = self.k9TruckShift = self.k9RampMemMode = 0
       try:
         self.k9AutoBlinker = self.params.get_int("K9AutoBlinker")
         self.k9BlinkerNoChange = self.params.get_int("K9BlinkerNoLaneChange")
@@ -1555,8 +1562,11 @@ class DesireHelper:
     self.k9_edge_dk = self._k9_edge_avoid(carstate, modeldata, radarState, lateral_active, carrotMan)
     # K9: 분기 앞 차로 안 미리 붙기. 길가 비켜가기가 움직이는 중이면 그쪽이 우선.
     hug_dk = self._k9_exit_hug(carstate, modeldata, lateral_active, carrotMan)
-    if self.k9_edge_dk == 0.0 and abs(self.k9_edge.offset_cmd) < 0.02:
-      self.k9_edge_dk = hug_dk
+    edge_busy = self.k9_edge_dk != 0.0 or abs(self.k9_edge.offset_cmd) >= 0.02
+    keep_dk = self._k9_lane_keep(carstate, modeldata, radarState, carrotMan, lateral_active,
+                                 not edge_busy and hug_dk == 0.0 and abs(self.k9_hug.offset_cmd) < 0.02)
+    if not edge_busy:
+      self.k9_edge_dk = hug_dk if hug_dk != 0.0 or abs(self.k9_hug.offset_cmd) >= 0.02 else keep_dk
     else:
       self.k9_hug.reset()
     # 부호 바로잡기(2026-12-18): 두 모듈은 '왼쪽 +'로 계산하지만 openpilot의 action.desiredCurvature는 '오른쪽 +'다.
@@ -1610,6 +1620,9 @@ class DesireHelper:
     hug_log = self.k9_hug.log() if self.k9ExitHugMode > 0 else ""
     if hug_log:
       k9_parts.append(hug_log)
+    for keep_log in (self.k9_truck.log(), self.k9_ramp.log() if self.k9_ramp is not None else ""):
+      if keep_log:
+        k9_parts.append(keep_log)
     edge_log = self.k9_edge.log() if self.k9EdgeAvoidMode > 0 else ""
     if edge_log:
       k9_parts.append(edge_log)
@@ -1803,6 +1816,10 @@ class DesireHelper:
         self._k9_avoid_wait = 0
         return None
       side = self.left if left else self.right
+      if bool(getattr(carrotMan, "k9Tunnel", False)) and p.startswith(("slow:", "return:", "cancel:")):   # K9(12-23): 터널 안에서는 추월·복귀 안 함
+        self._k9_avoid_wait = 0
+        self._k9_bl_pre, self._k9_bl_pre_hold = BLINKER_NONE, 0
+        return None
       if p.startswith("slow:") and self._k9_exit_keep(carrotMan, left):   # K9(12-21): 출구 차로 지키기
         self._k9_avoid_wait = 0
         self._k9_prompt_frames = 0
@@ -1926,6 +1943,8 @@ class DesireHelper:
       highway = carstate.vEgo > 30 / 3.6
       if dist > K9_NOO_FAR_DIST_M and int(getattr(carrotMan, "nRoadLimitSpeed", 0) or 0) < 80:
         highway = False   # 교차검증(12-21): 2km 밖은 제한속도 80 이상 도로에서만(시내 오른쪽 끝 차로=우회전·버스 차로 방지)
+      if bool(getattr(carrotMan, "k9Tunnel", False)) and dist > 600.0:
+        highway = False   # K9(12-23): 터널 안에서는 미리 옮기지 않음. 분기 600m 안이면 놓치지 않게 원래대로
       bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
       # 차선변경 대기 중(preLaneChange)에도 확인 시간을 세지 않음: 대기가 풀린 뒤 1초를 처음부터(교차검증 12-22)
       running = self.lane_change_state != LaneChangeState.off
@@ -2228,6 +2247,54 @@ class DesireHelper:
       hug.reset()
       return 0.0
 
+  def _k9_lane_keep(self, carstate, modeldata, radarState, carrotMan, lateral_active, free):
+    """K9(12-23 진욱님) 큰 화물차 옆 비켜 가기, 없으면 램프 가운데 잡기 기억. 곡률 보정값(1/m, 왼쪽 +).
+    free: 길가 비켜가기·분기 붙기가 쓰지 않는 중."""
+    try:
+      v = float(carstate.vEgo)
+      off = self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)
+      lines, probs = modeldata.laneLines, modeldata.laneLineProbs
+      ll, rl = (list(lines[1].x), list(lines[1].y)), (list(lines[2].x), list(lines[2].y))
+      pr = (float(probs[1]), float(probs[2]))
+      dk = 0.0
+      if self.k9TruckShift > 0:
+        objs = lambda q: [(float(o.dRel), float(o.yRel), float(o.vLead)) for o in q]
+        room = lambda st, blind: not blind and not st.side_object_detected and st.bsd_hold_counter == 0
+        curv = abs(float(modeldata.orientationRate.z[0])) / max(v, 1.0) if len(modeldata.orientationRate.z) else 0.0
+        dk = self.k9_truck.update(DT_MDL, int(self.k9TruckShift), v, int(carrotMan.nRoadLimitSpeed) >= 80 and v > 60 / 3.6 and curv < 1 / 500,
+                                  bool(lateral_active and free and not carstate.steeringPressed and self.lane_change_state == LaneChangeState.off),
+                                  objs(radarState.leadsLeft), objs(radarState.leadsRight), bool(carstate.leftBlindspot), bool(carstate.rightBlindspot),
+                                  room(self.left, carstate.leftBlindspot) and self._k9_onc_t <= 0.0, room(self.right, carstate.rightBlindspot), ll, rl, pr)
+      elif self.k9_truck.side:
+        self.k9_truck.reset()
+      if self.k9RampMemMode > 0:
+        if self.k9_ramp is None:
+          data = self.params.get("K9RampMemData")
+          self.k9_ramp = RampCenter(data.decode() if isinstance(data, bytes) else (data or ""))
+        rz = float(modeldata.orientationRate.z[0]) if len(modeldata.orientationRate.z) else 0.0     # 오른쪽 +
+        rdk = self.k9_ramp.update(DT_MDL, int(self.k9RampMemMode), "고속도로" in str(carrotMan.szPosRoadName), float(carrotMan.xPosLat),
+                                  float(carrotMan.xPosLon), float(carrotMan.xPosAngle), v, -rz / max(v, 1.0), bool(lateral_active and free), off,
+                                  bool(carstate.steeringPressed), float(carstate.steeringTorque), ll, rl, pr)
+        if self.k9_ramp.dirty:
+          self.k9_ramp.dirty = False
+          self.params.put_nonblocking("K9RampMemData", self.k9_ramp.dumps())
+        if self.k9_truck.side == 0 or self.k9TruckShift < 2:
+          dk = rdk
+      # 둘 사이를 오갈 때 조향이 튀지 않게 옆 가속이 초당 0.5m/s² 넘게 바뀌지 않게 함. 손을 대거나 다른 기능이 쓰면 바로 0
+      if not free or carstate.steeringPressed or not lateral_active:
+        self._k9_keep_dk = 0.0
+        return 0.0
+      step = 0.5 * DT_MDL / max(v * v, 1.0)
+      self._k9_keep_dk += max(-step, min(step, dk - self._k9_keep_dk))
+      return self._k9_keep_dk
+    except Exception as e:
+      self._k9_keep_dk = 0.0
+      self.k9_truck.reset()
+      if self.k9_ramp is not None:
+        self.k9_ramp.cur, self.k9_ramp.lat_cmd = None, 0.0
+      self.k9AvoidLog, self._k9_log_frames = f"K9LK:ERR:{type(e).__name__}", int(2.0 / DT_MDL)
+      return 0.0
+
   def _k9_edge_avoid(self, carstate, modeldata, radarState, lateral_active, carrotMan=None):
     """K9 길가·갓길 정차 차량 비켜가기. 곡률 보정값(1/m, 왼쪽 +)을 돌려준다. 모드 2가 아니면 0."""
     edge = self.k9_edge
@@ -2379,6 +2446,9 @@ class DesireHelper:
         navi_lane = getattr(self, "k9_navi_lane", None)
         l_ok = l_ok and not k9_navi_side_bus(navi_lane, True)
         r_ok = r_ok and not k9_navi_side_bus(navi_lane, False)
+      tunnel = bool(getattr(carrotMan, "k9Tunnel", False))
+      if tunnel and self._k9_prompt_frames > 0 and lc == LaneChangeState.off and str(self.k9Prompt).startswith(("slow:", "return:", "cancel:")):
+        self._k9_prompt_frames = 0              # K9(12-23): 터널 안에서는 추월·복귀·취소를 쉼(정지 차량 회피는 그대로)
       k9_road = self._k9_overtake_road(carstate, carrotMan)   # K9(12-22): 80~99 도로는 고속도로·자동차전용도로일 때만
       lead = radarState.leadOne
       self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
@@ -2388,7 +2458,7 @@ class DesireHelper:
         v_turn=(v_turn_kph * CV.KPH_TO_MS if v_turn_kph else 99.0),
         lead_status=bool(lead.status), lead_drel=float(lead.dRel), lead_vlead=float(lead.vLead), lead_prob=float(lead.modelProb),
         lead_alead=float(getattr(lead, "aLeadK", 0.0) or 0.0),
-        lead_radar=bool(getattr(lead, "radar", False)), lead_track=int(getattr(lead, "radarTrackId", -1)),
+        tunnel=tunnel, lead_radar=bool(getattr(lead, "radar", False)), lead_track=int(getattr(lead, "radarTrackId", -1)),
         left_ok=l_ok, right_ok=r_ok, left_dashed=l_dash, right_dashed=r_dash,
         left_lead_status=l_lead is not None, left_lead_drel=float(l_lead.dRel) if l_lead else 0.0,
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,

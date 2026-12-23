@@ -191,6 +191,20 @@ PRESETS = [
     "K9TurnMemMode": 2,
     "K9MergeMode": 2,
   }),
+  # 30: 2026-12-23 진욱님 "내가 패스한 거 말고 나머지 올려라": 커브·정지선·터널·톨게이트 기억, 내리막, 끼어들기, 정체 꼬리, 출발 반응,
+  #     화물차 옆 비켜 가기, 램프 가운데 잡기 기억
+  (30, {
+    "K9CurveMemMode": 2,
+    "K9StopMemMode": 2,
+    "K9TunnelMode": 2,
+    "K9TollMode": 2,
+    "K9DownhillMode": 2,
+    "K9CutInMode": 2,
+    "K9JamMode": 2,
+    "K9FastStart": 2,
+    "K9TruckShift": 2,
+    "K9RampMemMode": 2,
+  }),
 ]
 
 

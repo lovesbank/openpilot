@@ -406,6 +406,9 @@ class CarrotServ:
     self.k9ExitMemMode = self._get_int_param("K9ExitMemMode", 1)
     self.k9TurnMemMode = self._get_int_param("K9TurnMemMode", 1)
     self.k9MergeMode = self._get_int_param("K9MergeMode", 1)
+    # K9(12-23 진욱님) 길 기억: 커브 속도·정지선·터널·톨게이트(0 끔, 1 기록만, 2 적용), 내리막 미리 감속
+    self.k9RoadModes = tuple(self._get_int_param(k, 1) for k in ("K9CurveMemMode", "K9StopMemMode", "K9TunnelMode", "K9TollMode"))
+    self.k9DownhillMode = self._get_int_param("K9DownhillMode", 1)
     self.k9StopObstacleMode = self._get_int_param("K9StopObstacleMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
@@ -1767,6 +1770,66 @@ class CarrotServ:
     except Exception:
       return None
 
+  def _k9_road_memory(self, sm, CS, now, highway):
+    """K9(12-23) 길 기억. (속도 상한 km/h, 까닭)을 돌려주고 self.k9_tunnel·self.k9_road_log를 정한다."""
+    self.k9_tunnel, self.k9_road_log = False, ""
+    try:
+      modes = getattr(self, "k9RoadModes", (0, 0, 0, 0))
+      if CS is None or max(modes) <= 0:
+        return 250, ""
+      from openpilot.selfdrive.carrot.k9_road_memory import RoadMemory
+      rm = getattr(self, "_k9_rm", None)
+      if rm is None:
+        data = self.params.get("K9RoadMemData")
+        rm = self._k9_rm = RoadMemory(data.decode() if isinstance(data, bytes) else (data or ""))
+        self._k9_rm_t = now
+      dt, self._k9_rm_t = now - self._k9_rm_t, now
+      ctl, lead, cc = sm['controlsState'], sm['radarState'].leadOne, sm['carControl']
+      k = float(ctl.curvature)
+      tunnel_d, vgps = None, False
+      if sm.alive['carrotNavi']:
+        nv = sm['carrotNavi']
+        vgps = bool(nv.vehicle.virtualGps)
+        if nv.guidanceCurrent.meta.present and int(nv.guidanceCurrent.turnType) == 121:
+          tunnel_d = float(nv.guidanceCurrent.distanceM)
+      cap, why = rm.update(dt, dict(
+        lat=float(self.vpPosPointLat), lon=float(self.vpPosPointLon), hdg=float(self.bearing), v=float(CS.vEgo), k=abs(k), k_sign=1 if k > 0 else -1,
+        angle=abs(float(CS.steeringAngleDeg)), gas=bool(CS.gasPressed), brake=bool(CS.brakePressed), cruise=bool(cc.longActive),
+        lead_d=float(lead.dRel) if sm.alive['radarState'] and lead.status else None, highway=bool(highway),
+        turn=int(self.xTurnInfo), turn_d=float(self.xDistToTurn), grade=getattr(self, "k9_grade", None) or 0.0, limit=int(self.nRoadLimitSpeed or 0),
+        light=int(sm['longitudinalPlan'].trafficState) if sm.alive['longitudinalPlan'] else 0, virtual_gps=vgps, tunnel_d=tunnel_d,
+        toll_d=float(self.xDistToTurn) if self.xTurnInfo == 6 else None,
+        m_curve=modes[0], m_stop=modes[1], m_tunnel=modes[2], m_toll=modes[3]))
+      if rm.save_due():
+        self.params.put_nonblocking("K9RoadMemData", rm.dumps())
+      self.k9_tunnel = bool(rm.tunnel and modes[2] >= 2)
+      self.k9_road_log = rm.log()
+      return cap, why
+    except Exception as e:
+      self.k9_road_log = f"ERR:{type(e).__name__}"
+      return 250, ""
+
+  def _k9_update_grade(self, sm, now):
+    """길 기울기(도, 오르막 +, 1초 평균). 값이 없으면 None."""
+    try:
+      ned = sm['carControl'].orientationNED
+      if not sm.alive['carControl'] or len(ned) != 3 or not math.isfinite(ned[1]):
+        self.k9_grade = None
+        return
+      g, old = math.degrees(float(ned[1])) - 0.5, getattr(self, "k9_grade", None)      # 로그: 0.5도가 평지
+      dt = min(1.0, max(0.0, now - getattr(self, "_k9_grade_t", now)))
+      self.k9_grade = g if old is None else old + (g - old) * dt
+    except Exception:
+      self.k9_grade = None
+    self._k9_grade_t = now
+
+  def _k9_downhill_factor(self):
+    """K9(12-23) 내리막(2도 넘게)에서 커브 속도를 1도에 1.5%씩, 6%까지 낮춤. 무거운 차가 커브 들어갈 때 빨라져 있는 것을 미리 줄임."""
+    g = getattr(self, "k9_grade", None)
+    if getattr(self, "k9DownhillMode", 0) < 2 or g is None or g > -2.0:
+      return 1.0
+    return 1.0 - min(0.06, 0.015 * (-g - 1.0))
+
   def _k9_turn_mem_speed(self, side, dist_to_turn):
     """기억한 교차로면 진입 속도 상한(km/h). 저장 자료는 5초에 한 번만 다시 읽음."""
     try:
@@ -2392,6 +2455,9 @@ class CarrotServ:
       k9_stop_speed = 250
 
     k9_sig_speed = self._k9_signal_hold(sm, v_ego_kph, atc_controlled_access, now)
+    self._k9_update_grade(sm, now)
+    k9_road_speed, k9_road_why = self._k9_road_memory(sm, CS, now, atc_controlled_access)
+    k9_down = self._k9_downhill_factor()
 
     atc_mode = self.vehicleNaviAtcMode if self._use_vehicle_navi_atc_settings() else self.autoTurnControl
     if atc_mode not in [2, 3]:    # auto turn speed control
@@ -2415,6 +2481,7 @@ class CarrotServ:
       (k9_gap_speed, "k9gap"),
       (k9_stop_speed, "k9stop"),
       (k9_sig_speed, "k9sig"),
+      (k9_road_speed, "k9mem" + k9_road_why),
       (atc_desired_next, "atc2"),
       (sdi_speed, sdi_source),
       (vehicle_section_zone_speed, "hda_section"),
@@ -2425,9 +2492,9 @@ class CarrotServ:
       (limit_speed, "road"),
     ]
     if self.turnSpeedControlMode in [1,2]:
-      speed_n_sources.append((max(abs(vturn_speed), self.autoCurveSpeedLowerLimit), "vturn"))
+      speed_n_sources.append((max(abs(vturn_speed) * k9_down, self.autoCurveSpeedLowerLimit), "vturn"))
 
-    route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
+    route_speed = max(route_speed * self.mapTurnSpeedFactor * k9_down, self.autoCurveSpeedLowerLimit)
     if getattr(self, 'k9_on_highway', False) and getattr(self, 'k9HighwayRampMin', 0) > 0:
       # K9: 고속도로에서는 지도 경로 감속을 최저 속도 아래로 덜 내림. 단 지도가 급한 커브라고 한 곳은 지도 값 + 10km/h 까지만 올림
       # (급한 회전 램프 앞에서 미리 줄이는 여유를 남김. 커브 안 속도는 비전 커브 속도가 횡가속 상한으로 담당)
@@ -2474,6 +2541,8 @@ class CarrotServ:
     msg = messaging.new_message('carrotMan')
     msg.valid = True
     msg.carrotMan.activeCarrot = self.active_carrot
+    msg.carrotMan.k9Tunnel = self.k9_tunnel
+    msg.carrotMan.k9Road = self.k9_road_log
     msg.carrotMan.externalRouteActive = self._external_route_connected()
     msg.carrotMan.nRoadLimitSpeed = int(self.nRoadLimitSpeed)
     msg.carrotMan.remote = remote_ip
