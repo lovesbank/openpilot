@@ -1909,7 +1909,7 @@
       "name": "AutoTurnControlSpeedTurn",
       "title": "ATC: 턴속도(20)",
       "descr": "회전 시 목표속도를 설정함.\n0: 사용 안 함",
-      "k9_value": 15,
+      "k9_value": 13,
       "egroup": "LATSET",
       "etitle": "ATC: Turn Speed(20)",
       "edescr": "Target speed during a turn.\n0: Off",
