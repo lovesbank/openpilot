@@ -366,6 +366,7 @@
                 "K9LowSpeedPlanGain",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
+                "K9TurnSpeedAuto",
                 "MapTurnSpeedFactor",
                 "ApplyModelSpeed"
               ]
@@ -5808,6 +5809,22 @@
     },
     {
       "group": "감속제어",
+      "name": "K9TurnSpeedAuto",
+      "title": "K9 커브 감속 방법 자동(1)",
+      "descr": "0:끔(턴속도제어방법에서 고른 값 그대로)\n1:고속도로와 램프에서는 카메라+티맵 경로(2), 그 밖의 도로에서는 카메라만(1)으로 저절로 바꿈. 턴속도제어방법이 0이나 3이면 바꾸지 않음",
+      "egroup": "DECEL",
+      "etitle": "K9 auto turn speed method(1)",
+      "edescr": "0 off, 1: vision + route on motorways and ramps, vision only elsewhere",
+      "cgroup": "减速控制",
+      "ctitle": "K9 auto turn speed method(1)",
+      "cdescr": "0 off, 1 on",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
       "name": "K9DownhillMode",
       "title": "K9 내리막 미리 감속(1)",
       "descr": "0:끔\n1:기록만\n2:내리막 기울기만큼 가속을 줄이고, 2도 넘는 내리막에서는 커브 속도를 6%까지 낮춤",
@@ -6005,10 +6022,10 @@
       "group": "조향일반",
       "name": "K9CenterPassMode",
       "title": "K9 중앙선 넘어 비켜가기(2)",
-      "descr": "0:끔\n1:판단만 기록\n2:적용(K9 길가 차량 비켜가기 2, K9 정지 차량 앞 정지 2와 함께 써야 함). 일반도로에서 오른쪽 정지 차량 때문에 차로 안으로는 지나갈 수 없을 때, 시속 30 이하에서 레이더가 왼쪽에 마주 오는 차를 1초 동안 못 보면 왼쪽 선을 최대 1.2m 넘어 천천히(시속 12) 비켜갑니다 물체 옆에 닿기 전에 마주 오는 차가 보이면 그만두고 멈춤. 고속도로·후측방 경고·깜빡이 켬일 때는 하지 않음. 레이더는 굽은 길·언덕 너머와 오토바이를 놓칠 수 있으니 반드시 앞을 보고 계세요(도로교통법 제13조 제4항: 장애로 우측 통행이 불가능할 때 반대 방향 교통을 방해하지 않는 범위에서 허용).",
+      "descr": "0:끔\n1:판단만 기록(움직이지 않음)\n2:적용(K9 길가 차량 비켜가기 2, K9 정지 차량 앞 정지 2와 함께 써야 함). 일반도로에서 오른쪽 정지 차량 때문에 차로 안으로는 1m를 못 띄울 때, 곧은 길에서 레이더가 마주 오는 차를 1초 동안 못 보고 돌아올 시간까지 넉넉하면 왼쪽 선(노란 두 줄도)을 최대 25cm 밟고 1~1.5m 띄워 비켜감(시속 50까지). 이보다 더 막은 차는 앞에 서고 왼쪽으로 피하라고 알림. 고속도로·굽은 길·후측방 경고·깜빡이 켬일 때는 하지 않음. 레이더는 언덕 너머와 오토바이를 놓칠 수 있으니 반드시 앞을 보고 계세요",
       "egroup": "LAT",
       "etitle": "K9 pass over center line(2)",
-      "edescr": "0: off, 1: log only, 2: on city roads below 30 km/h, cross the left line up to 1.2 m to pass a stopped vehicle when radar sees no oncoming traffic for 1 s",
+      "edescr": "0: off, 1: log only, 2: on straight ordinary roads up to 50 km/h, cross the left line up to 0.25 m to pass a stopped vehicle when radar sees no oncoming traffic for 1 s",
       "cgroup": "转向",
       "ctitle": "K9 越过中心线避让(2)",
       "cdescr": "0: 关, 1: 仅记录, 2: 应用",

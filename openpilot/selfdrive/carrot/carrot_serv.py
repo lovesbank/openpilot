@@ -382,6 +382,8 @@ class CarrotServ:
     self.autoNaviCountDownMode = self.params.get_int("AutoNaviCountDownMode")
     self.turnSpeedControlMode= self.params.get_int("TurnSpeedControlMode")
     self.mapTurnSpeedFactor= self.params.get_float("MapTurnSpeedFactor") * 0.01
+    # K9(12-24): 커브 감속 방법을 도로에 따라 자동으로. 고속도로·램프 2(카메라 + 티맵 경로), 그 밖 1(카메라만). 0 끔(고른 값 그대로)
+    self.k9TurnSpeedAuto = self._get_int_param("K9TurnSpeedAuto", 0)
 
     self.autoTurnControlSpeedTurn = self.params.get_int("AutoTurnControlSpeedTurn")
     self.autoTurnControlHighwaySpeed = min(120, max(0, self._get_int_param("AutoTurnControlHighwaySpeed", 0)))
@@ -1770,6 +1772,18 @@ class CarrotServ:
     except Exception:
       return None
 
+  def _k9_highway(self, controlled_access, now):
+    """고속도로(램프 포함)인지. 램프에서는 티맵 도로 종류가 빠지므로(12-24 교차검증) 티맵 도로 이름이 10초 안의 것이면 이름도 본다."""
+    if controlled_access:
+      return True
+    return "고속도로" in str(self.szPosRoadName or "") and 0 <= now - float(self.last_update_gps_time_navi or 0) <= 10.0
+
+  def _k9_turn_mode(self):
+    """이번 주기에 쓸 커브 감속 방법. 끔(0)·경로 전용(3)을 고른 경우에는 바꾸지 않음."""
+    if getattr(self, "k9TurnSpeedAuto", 0) <= 0 or self.turnSpeedControlMode not in (1, 2):
+      return self.turnSpeedControlMode
+    return 2 if getattr(self, "k9_on_highway", False) else 1
+
   def _k9_road_memory(self, sm, CS, now, highway):
     """K9(12-23) 길 기억. (속도 상한 km/h, 까닭)을 돌려주고 self.k9_tunnel·self.k9_road_log를 정한다."""
     self.k9_tunnel, self.k9_road_log = False, ""
@@ -1784,6 +1798,12 @@ class CarrotServ:
         rm = self._k9_rm = RoadMemory(data.decode() if isinstance(data, bytes) else (data or ""))
         self._k9_rm_t = now
       dt, self._k9_rm_t = now - self._k9_rm_t, now
+      # 초록불은 신호 색을 실제로 본 값만 믿음. longitudinalPlan.trafficState의 2는 '모델이 계속 간다'는 뜻이라 달리는 동안 거의 늘 2임
+      light = 0
+      if sm.alive['longitudinalPlan']:
+        lp = sm['longitudinalPlan']
+        seen = int(getattr(lp, "signalObservationColor", 0))
+        light = 1 if int(lp.trafficState) == 1 or seen == 1 else (2 if seen == 2 else 0)
       ctl, lead, cc = sm['controlsState'], sm['radarState'].leadOne, sm['carControl']
       k = float(ctl.curvature)
       tunnel_d, vgps = None, False
@@ -1797,7 +1817,7 @@ class CarrotServ:
         angle=abs(float(CS.steeringAngleDeg)), gas=bool(CS.gasPressed), brake=bool(CS.brakePressed), cruise=bool(cc.longActive),
         lead_d=float(lead.dRel) if sm.alive['radarState'] and lead.status else None, highway=bool(highway),
         turn=int(self.xTurnInfo), turn_d=float(self.xDistToTurn), grade=getattr(self, "k9_grade", None) or 0.0, limit=int(self.nRoadLimitSpeed or 0),
-        light=int(sm['longitudinalPlan'].trafficState) if sm.alive['longitudinalPlan'] else 0, virtual_gps=vgps, tunnel_d=tunnel_d,
+        light=light, virtual_gps=vgps, tunnel_d=tunnel_d,
         toll_d=float(self.xDistToTurn) if self.xTurnInfo == 6 else None,
         m_curve=modes[0], m_stop=modes[1], m_tunnel=modes[2], m_toll=modes[3]))
       if rm.save_due():
@@ -2382,7 +2402,7 @@ class CarrotServ:
     # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
     atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
                                                  getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
-    self.k9_on_highway = bool(atc_controlled_access)  # K9: carrot_man의 커브 속도 계산이 다음 프레임에 사용
+    self.k9_on_highway = self._k9_highway(atc_controlled_access, now)  # K9: carrot_man의 커브 속도 계산이 다음 프레임에 사용
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
       v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
       controlled_access=atc_controlled_access)
@@ -2430,16 +2450,12 @@ class CarrotServ:
           self._k9_stop_state = self._k9_stop.state
           print(f"[carrot_serv] K9 stop: {self._k9_stop.state} dist={self._k9_stop.dist:.0f} need={self._k9_stop.need:.1f} cap={_cap} v={v_ego_kph:.0f}")
         _dl = _md.meta.desireLog
-        if " |K9EV:center:" in _dl and self.k9StopObstacleMode >= 1:
-          _cap = 30.0 if _cap is not None else None   # 중앙선 넘어 비켜가는 중: 멈추지 않고 시속 30으로 지나감(12-19 진욱님, 전 12)
-        elif " |K9EV:centermove:" in _dl and self.k9StopObstacleMode >= 1:
-          # 중앙선 쪽으로 옮기는 중: 물체까지 거리에 따라(25m 넘게 남으면 30, 10~25m 15, 더 가까우면 5) — 옆으로 다 옮기기 전에 닿지 않게
-          try:
-            _ox = float(_dl.split(" |K9EV:centermove:", 1)[1].split("m/", 1)[0][1:])
-          except Exception:
-            _ox = 0.0
-          _mv = 30.0 if _ox > 25.0 else (15.0 if _ox > 10.0 else 5.0)
-          _cap = _mv if _cap is not None else None
+        _ev = _dl.split(" |K9EV:", 1)[1].split(" |", 1)[0] if " |K9EV:" in _dl else ""
+        if ":cap" in _ev and _ev.startswith(("center:", "centermove:", "centerwait:", "blocked:")):
+          # 중앙선 쪽으로 비켜 가는 중(center, centermove)·기다리는 중(centerwait)·막힘(blocked): 판단부가 정한 속도를 씀(판단만 할 때는 cap이 없음).
+          # 비켜 가는 중에는 정지 판단 대신(시속 50까지), 기다리거나 막혔으면 둘 가운데 느린 쪽
+          _cc = min(50.0, max(0.0, float(_ev.split(":cap", 1)[1].split(":", 1)[0])))
+          _cap = min(_cap, _cc) if _ev.startswith(("centerwait:", "blocked:")) and _cap is not None else _cc
         # K9(12-19 진욱님 "안전하게 여유 있게"): 길가 정지 물체 옆을 지날 예상 간격이 1m 아래(좁은 길)면 시속 30, 1.2m 아래면 시속 50까지만
         if " |K9EV:nudge:" in _dl and ":gap" in _dl:
           try:
@@ -2450,13 +2466,14 @@ class CarrotServ:
           except Exception:
             pass
         if _cap is not None and self.k9StopObstacleMode >= 2:
-          k9_stop_speed = _cap
+          # 달리는 중에는 0 대신 1: 목표가 딱 0이면 가감속 계획이 감속 한도를 AutoNaviSpeedDecelRate(0.5)로 약하게 바꿈(long_mpc)
+          k9_stop_speed = _cap if _cap >= 1.0 or v_ego_kph < 3.0 else 1.0
     except Exception:
       k9_stop_speed = 250
 
     k9_sig_speed = self._k9_signal_hold(sm, v_ego_kph, atc_controlled_access, now)
     self._k9_update_grade(sm, now)
-    k9_road_speed, k9_road_why = self._k9_road_memory(sm, CS, now, atc_controlled_access)
+    k9_road_speed, k9_road_why = self._k9_road_memory(sm, CS, now, self.k9_on_highway)
     k9_down = self._k9_downhill_factor()
 
     atc_mode = self.vehicleNaviAtcMode if self._use_vehicle_navi_atc_settings() else self.autoTurnControl
@@ -2491,7 +2508,8 @@ class CarrotServ:
       (vehicle_school_zone_speed, "school"),
       (limit_speed, "road"),
     ]
-    if self.turnSpeedControlMode in [1,2]:
+    turn_mode = self._k9_turn_mode()
+    if turn_mode in [1,2]:
       speed_n_sources.append((max(abs(vturn_speed) * k9_down, self.autoCurveSpeedLowerLimit), "vturn"))
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor * k9_down, self.autoCurveSpeedLowerLimit)
@@ -2499,10 +2517,10 @@ class CarrotServ:
       # K9: 고속도로에서는 지도 경로 감속을 최저 속도 아래로 덜 내림. 단 지도가 급한 커브라고 한 곳은 지도 값 + 10km/h 까지만 올림
       # (급한 회전 램프 앞에서 미리 줄이는 여유를 남김. 커브 안 속도는 비전 커브 속도가 횡가속 상한으로 담당)
       route_speed = max(route_speed, min(self.k9HighwayRampMin, route_speed + 10))
-    if self.turnSpeedControlMode == 2:
+    if turn_mode == 2:
       if -500 < self.xDistToTurn < 500:
         speed_n_sources.append((route_speed, "route"))
-    elif self.turnSpeedControlMode in [3, 4]:
+    elif turn_mode in [3, 4]:
       speed_n_sources.append((route_speed, "route"))
       #speed_n_sources.append((self.calculate_current_speed(dist, speed * self.mapTurnSpeedFactor, 0, 1.2), "route"))
 

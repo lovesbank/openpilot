@@ -263,3 +263,45 @@ def test_cap_ends_with_the_learned_curve():
   assert 90 < m.p["C"][0][10] < 115
   out = drive(RoadMemory(m.dumps()), 0, 2000, 20.0, k=long)
   assert all(c == NONE for s, c, _ in out if s > 1150)
+
+
+def test_carrot_serv_highway_light_and_turn_mode():
+  from types import SimpleNamespace as N
+  from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
+  S = CarrotServ
+  o = N(szPosRoadName="서해안 고속도로", last_update_gps_time_navi=100.0)
+  assert S._k9_highway(o, False, 105.0) and not S._k9_highway(o, False, 111.0)      # 램프에서 도로 종류가 빠져도 이름으로 앎, 오래된 이름은 안 씀
+  assert S._k9_highway(N(szPosRoadName="", last_update_gps_time_navi=0), True, 5.0)
+  o.szPosRoadName = "무평로"
+  assert not S._k9_highway(o, False, 101.0)
+  t = lambda auto, mode, hw: S._k9_turn_mode(N(k9TurnSpeedAuto=auto, turnSpeedControlMode=mode, k9_on_highway=hw))
+  assert [t(1, 2, True), t(1, 2, False), t(1, 1, True), t(1, 1, False)] == [2, 1, 2, 1]
+  assert [t(0, 2, False), t(0, 1, True), t(1, 0, True), t(1, 3, False)] == [2, 1, 0, 3]
+
+
+def test_carrot_serv_light_uses_real_signal_color():
+  from types import SimpleNamespace as N
+  from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
+  seen = {}
+
+  class RM:
+    tunnel = False
+    def update(self, dt, q):
+      seen.update(q)
+      return 250, ""
+    def save_due(self):
+      return False
+    def log(self):
+      return ""
+
+  class SM(dict):
+    alive = {'longitudinalPlan': True, 'carrotNavi': False, 'radarState': False}
+  o = N(k9RoadModes=(2, 2, 2, 2), _k9_rm=RM(), _k9_rm_t=0.0, vpPosPointLat=35.0, vpPosPointLon=126.0, bearing=0.0, xTurnInfo=0, xDistToTurn=0, nRoadLimitSpeed=60)
+  def light(state, color):
+    sm = SM(controlsState=N(curvature=0.0), radarState=N(leadOne=N(status=False, dRel=0.0)), carControl=N(longActive=True),
+            longitudinalPlan=N(trafficState=state, signalObservationColor=color))
+    CarrotServ._k9_road_memory(o, sm, N(vEgo=10.0, steeringAngleDeg=0.0, gasPressed=False, brakePressed=False), 1.0, False)
+    assert not o.k9_road_log.startswith("ERR"), o.k9_road_log
+    return seen["light"]
+  assert light(2, 0) == 0          # 모델이 '계속 간다'(달리는 동안 거의 늘 2): 초록불로 보지 않음
+  assert light(2, 2) == 2 and light(1, 0) == 1 and light(2, 1) == 1 and light(0, 0) == 0

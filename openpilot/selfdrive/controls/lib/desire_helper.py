@@ -2326,14 +2326,17 @@ class DesireHelper:
       road = int(getattr(carrotMan, 'nRoadLimitSpeed', 0)) if carrotMan is not None else 0
       center_road_ok = (lt is not None and 0 < road < 100 and not carstate.leftBlindspot and self.left.bsd_hold_counter == 0 and
                         not self.left.side_object_detected and not carstate.leftBlinker and not carstate.rightBlinker)
+      edge.cfg.onc_v = (max(60, road) + 10) / 3.6      # 마주 오는 차 속도 가정: 제한속도 + 10, 최소 70
+      busy = tuple(bool(b or st.side_object_detected or st.bsd_hold_counter > 0)
+                   for st, b in ((self.left, carstate.leftBlindspot), (self.right, carstate.rightBlindspot)))
       x = EdgeInput(dt=DT_MDL, v_ego=v_ego, lat_active=bool(lateral_active),
                     lane_change_active=self.lane_change_state != LaneChangeState.off,
                     driver_steering=bool(carstate.steeringPressed), leads=leads, radar=radar,
-                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc,
+                    left_line=left, right_line=right, lane_probs=probs, center_road_ok=center_road_ok, oncoming=onc, side_busy=busy, slow_road=0 < road < 100,
                     path=(list(modeldata.position.x), list(modeldata.position.y)) if len(modeldata.position.x) else None)
       dk = edge.update(x)
       if edge.target is not None and edge.target.center and self.k9CenterPassMode < 2:
-        dk = 0.0                     # 판단만(모드 1): 중앙선 쪽으로는 움직이지 않음
+        dk, edge.cap_v = 0.0, None   # 판단만(모드 1): 중앙선 쪽으로는 움직이지 않고 속도도 바꾸지 않음
       if (edge.cfg.mode >= 2 and edge.state == 'blocked' and edge.target is not None and not edge.target.prompted and
           self.lane_change_state == LaneChangeState.off):
         edge.target.prompted = True  # 물체 하나에 한 번만 알림
@@ -2345,6 +2348,7 @@ class DesireHelper:
       self.k9AvoidLog = f"K9EV:ERR:{type(e).__name__}"
       self._k9_log_frames = int(2.0 / DT_MDL)
       edge.reset()
+      edge.cap_v, edge.offset_cmd, edge.i_term, edge.dk = None, 0.0, 0.0, 0.0
       return 0.0
 
   def _k9_drop_return_prompt(self):
