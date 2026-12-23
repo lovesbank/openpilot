@@ -34,7 +34,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.k9_color_road import ColorRoad 
 from openpilot.selfdrive.controls.lib.desire_lib.k9_merge import MergeAssist  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_merge_yield import CamPoor, MergeYield  # K9(12-24)
 from openpilot.selfdrive.carrot.k9_exit_memory import ExitMemory  # K9
-from openpilot.selfdrive.carrot.k9_turn_memory import TurnMemory  # K9
+from openpilot.selfdrive.carrot.k9_turn_memory import TurnMemory, over_curvature  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_gap import target_gap_clear  # K9
 from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state, exit_keep_block  # K9
 from openpilot.selfdrive.carrot.k9_noo import HAND_TOWARD_S as K9_NOO_HAND_TOWARD_S, HAND_TOWARD_MAX_ANGLE as K9_NOO_HAND_MAX_ANGLE, FAR_DIST_M as K9_NOO_FAR_DIST_M  # K9(12-21)
@@ -990,7 +990,7 @@ class DesireHelper:
       self._k9_noo_frames = int(1.0 / DT_MDL)
       self._k9_noo_move = True
       self._k9_noo_against = 0
-    self._k9_turn_memory(carstate, carrotMan, lateral_active)
+    self._k9_turn_memory(carstate, carrotMan, lateral_active, modeldata)
     if self._k9_merge_update(carstate, carrotMan, radarState, modeldata, lateral_active) and remote is None and \
        k9_free('laneLeft') and not self.tesla_auto_signals:
       remote = 'laneLeft'               # K9 합류: 기존 원격 차선변경 경로. 옆 차·사각지대 확인은 그 경로가 다시 함
@@ -1708,7 +1708,7 @@ class DesireHelper:
     except Exception:
       return False
 
-  def _k9_turn_memory(self, carstate, carrotMan, lateral_active):
+  def _k9_turn_memory(self, carstate, carrotMan, lateral_active, modeldata=None):
     """K9(12-23 진욱님) 교차로 기억. 거든 회전을 배우고, 두 번 거든 교차로에서는 핸들을 조금 일찍 감게 한다(속도는 carrot_serv)."""
     self.k9_turn_early = 0.0
     if self.k9TurnMemMode <= 0:
@@ -1720,18 +1720,22 @@ class DesireHelper:
       mem = self.k9_turn_mem
       kind = str(carrotMan.atcType)
       nav = {"turn left": "L", "atc left": "L", "turn right": "R", "atc right": "R"}.get(kind, "")
+      over = 0.0
+      if modeldata is not None and nav and float(carrotMan.xDistToTurn) < 60.0:
+        over = over_curvature(modeldata.orientation.z, modeldata.orientationRate.z, float(carstate.vEgo), nav)
       learned = mem.update(DT_MDL, float(carrotMan.xPosLat), float(carrotMan.xPosLon), float(carrotMan.xPosAngle), float(carstate.vEgo),
                            float(carstate.steeringAngleDeg), bool(carstate.steeringPressed), float(carstate.steeringTorque),
-                           bool(lateral_active), nav, float(carrotMan.xDistToTurn))
+                           bool(lateral_active), nav, float(carrotMan.xDistToTurn), over=over, base=self.k9TurnMemMode >= 3,
+                           applied=self.k9TurnMemMode >= 2)
       if learned:
         self.params.put_nonblocking("K9TurnMemData", mem.dumps())
       if mem.state.startswith("LEARN"):
         self._k9_turn_log = max(self._k9_turn_log, int(2.0 / DT_MDL)) if learned or self._k9_turn_log == 0 else self._k9_turn_log
         if self._k9_turn_log == 1:
           mem.state = ""
-      if mem.early > 0.0:
+      if mem.early > 0.0 or mem.state == "CUT":
         self._k9_turn_log = max(self._k9_turn_log, 2)
-        if self.k9TurnMemMode >= 2 and lateral_active:
+        if self.k9TurnMemMode >= 2 and lateral_active and mem.early > 0.0:
           self.k9_turn_early = mem.early * (-1.0 if mem.early_side == "L" else 1.0)
     except Exception as e:
       self.k9_turn_early = 0.0
