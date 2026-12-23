@@ -147,6 +147,11 @@ ATC_TURN_STATUS_MAX_DIST_ERR_M = 60.0
 ATC_TURN_STATUS_READ_INTERVAL_S = 0.2
 
 
+def k9_merge_speed_on(desire_log):
+  """합류 판단(K9MG)이 '속도를 올려도 됨'(SPD)인지."""
+  return " |K9MG:" in desire_log and ":SPD" in desire_log.split(" |K9MG:", 1)[1].split(" |", 1)[0]
+
+
 def atc_city_turn_speed(angle_deg, turn_speed, road_speed, approach_kph):
   """ATC target for a city turn whose junction angle is angle_deg (None = unknown)."""
   if angle_deg is None or angle_deg >= ATC_TURN_SHARP_DEG:
@@ -399,6 +404,8 @@ class CarrotServ:
     self.k9AtcGapMode = self._get_int_param("K9AtcGapMode", 1)
     self.k9ForkCancelHold = self._get_int_param("K9ForkCancelHold", 5)
     self.k9ExitMemMode = self._get_int_param("K9ExitMemMode", 1)
+    self.k9TurnMemMode = self._get_int_param("K9TurnMemMode", 1)
+    self.k9MergeMode = self._get_int_param("K9MergeMode", 1)
     self.k9StopObstacleMode = self._get_int_param("K9StopObstacleMode", 1)
     # K9: 고속도로·자동차전용도로(램프 포함) 커브 최저 속도(km/h). 0이면 끔(국도와 같은 최저 속도 사용).
     self.k9HighwayRampMin = min(100, max(0, self._get_int_param("K9HighwayRampMin", 0)))
@@ -1760,6 +1767,32 @@ class CarrotServ:
     except Exception:
       return None
 
+  def _k9_turn_mem_speed(self, side, dist_to_turn):
+    """기억한 교차로면 진입 속도 상한(km/h). 저장 자료는 5초에 한 번만 다시 읽음."""
+    try:
+      from openpilot.selfdrive.carrot import k9_turn_memory as _tm
+      now = time.monotonic()
+      if now - getattr(self, "_k9_tm_read_t", -1e9) > 5.0:
+        self._k9_tm_read_t = now
+        data = self.params.get("K9TurnMemData")
+        self._k9_tm_entries = _tm.load(data.decode() if isinstance(data, bytes) else (data or ""))
+      if not self._k9_tm_entries:
+        return None
+      return _tm.turn_speed_kph(self._k9_tm_entries, float(self.vpPosPointLat), float(self.vpPosPointLon), float(self.bearing), side,
+                                float(dist_to_turn))
+    except Exception:
+      return None
+
+  def _k9_merge_limit(self, sm, limit_speed):
+    """K9(12-23) 합류: 본선 차로가 열렸는데 내비가 아직 램프 제한속도(50 등)를 주면 80까지 풀어 줌. 더 높으면 그대로."""
+    try:
+      if getattr(self, "k9MergeMode", 0) >= 2 and sm.alive['modelV2'] and k9_merge_speed_on(sm['modelV2'].meta.desireLog) and \
+         0 < self.nRoadLimitSpeed <= 80:
+        return max(limit_speed, 80)
+    except Exception:
+      pass
+    return limit_speed
+
   def _update_rotary_passed(self, sm, x_turn_info, x_dist_to_turn):
     # K9(kan-sky e1330da): 로터리 안내 지점은 실제 출구보다 뒤에 있고 ATC 속도는 그 지점까지 유지되어,
     # 급커브를 빠져나온 뒤 직선에서도 가속이 막힌다. 곡률이 풀린 채 1초가 지나면 같은 안내가 끝날 때까지 ATC 속도 해제
@@ -1874,6 +1907,13 @@ class CarrotServ:
             entry["speed"] = mem_speed
           entry["dist"] = max(entry["dist"], open_dist + 20.0)
         self.k9_exit_mem_speed = mem_speed
+
+    # K9(12-23) 교차로 기억 모드 2: 두 번 거들어 준 교차로에서는 진입 속도를 조금 더 낮춤(15 → 13·11). 속도 목표만 낮춤
+    if check_steer and not controlled_access and x_turn_info in (1, 2) and getattr(self, "k9TurnMemMode", 0) >= 2 and 0 < turn_speed <= 20:
+      slow = self._k9_turn_mem_speed("L" if x_turn_info == 1 else "R", x_dist_to_turn)
+      if slow is not None:
+        entry = turn_info_mapping[x_turn_info]
+        entry["speed"] = min(entry["speed"], slow)
 
     default_mapping = {"type": "none", "speed": 0, "dist": 0, "start": 1000}
 
@@ -2188,7 +2228,7 @@ class CarrotServ:
         road_speed_limit_offset = self.autoRoadSpeedLimitOffset
         if not self.is_metric:
           road_speed_limit_offset *= CV.KPH_TO_MPH
-        limit_speed = self.nRoadLimitSpeed + road_speed_limit_offset
+        limit_speed = self._k9_merge_limit(sm, self.nRoadLimitSpeed + road_speed_limit_offset)
 
     if self.active_carrot <= 1:
       self.xSpdType = self.navType = self.xTurnInfo = self.xTurnInfoNext = -1
