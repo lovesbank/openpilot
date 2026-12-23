@@ -290,6 +290,7 @@
                     "NNFF",
                     "LateralTorqueCustom",
                     "LateralTorqueAccelFactor",
+                    "K9LatAccelHigh",
                     "LateralTorqueFriction",
                     "LateralTorqueKpV",
                     "LateralTorqueKiV",
@@ -942,6 +943,22 @@
       "min": 1000,
       "max": 6000,
       "default": 2500,
+      "unit": 100
+    },
+    {
+      "group": "조향토크",
+      "name": "K9LatAccelHigh",
+      "title": "K9 빠를 때 횡가속 계수*0.001(0)",
+      "descr": "0:끔(위 계수를 모든 속도에 씀)\n2500:시속 30부터 천천히 바뀌어 60 이상에서 미리 넣는 핸들 힘에만 2.5를 씀. 커브에서 안쪽으로 더 도는 것을 줄임\n위 계수보다 클 때만 작동. 느릴 때와 보정하는 힘은 그대로.",
+      "egroup": "LAT_TQ",
+      "etitle": "K9 high speed lat accel factor*0.001(0)",
+      "edescr": "0: off. Feedforward factor used at 60 km/h and above, blended from 30 km/h",
+      "cgroup": "转向",
+      "ctitle": "K9 高速横向加速系数*0.001(0)",
+      "cdescr": "0: 关",
+      "min": 0,
+      "max": 4000,
+      "default": 0,
       "unit": 100
     },
     {
