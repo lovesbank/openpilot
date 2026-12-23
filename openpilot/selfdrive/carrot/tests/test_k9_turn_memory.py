@@ -32,9 +32,9 @@ def test_two_helps_then_active_then_forgets():
   assert _turn(m, help_s=2.0) == (True, 0.0) and [level(e) for e in m.entries] == [0]
   assert _turn(m, help_s=2.0) == (True, 0.0) and level(m.entries[0]) == 1
   got, early = _turn(m, help_s=2.0)
-  assert early == 0.15 and level(m.entries[0]) == 2      # 세 번째부터 일찍 감고, 또 거들면 2단계
+  assert early == 0.10 and level(m.entries[0]) == 2      # 세 번째부터 일찍 감고, 또 거들면 2단계
   m = TurnMemory(m.dumps())                              # 껐다 켜도 남음
-  assert _turn(m)[1] == 0.30 and m.entries[0]["s"] == 2  # 손 없이 잘 돌면 한 점씩 내려감
+  assert _turn(m)[1] == 0.20 and m.entries[0]["s"] == 2  # 손 없이 잘 돌면 한 점씩 내려감
   _turn(m)
   _turn(m)
   assert m.entries == []                                 # 원래대로
@@ -113,20 +113,20 @@ def _drive(mem, over_at=None, over=0.02, help_=False, active=True, base=True, si
 def test_base_early_everywhere_only_in_mode3():
   assert _drive(TurnMemory(), base=False) == (0.0, 0.0)
   m = TurnMemory()
-  assert _drive(m) == (0.10, 0.10) and m.entries == []     # 잘 돌면 저장하지 않음
+  assert _drive(m) == (0.05, 0.05) and m.entries == []     # 잘 돌면 저장하지 않음
 
 
 def test_over_rotation_stops_now_and_winds_less_next_time():
   m = TurnMemory()
-  assert _drive(m, over_at=60) == (0.10, 0.0)              # 일찍 감다가 과하면 그 회전에서 멈춤
+  assert _drive(m, over_at=60) == (0.05, 0.0)              # 일찍 감다가 과하면 그 회전에서 멈춤
   assert m.entries[0]["s"] == -1
   m = TurnMemory(m.dumps())
   assert _drive(m) == (0.0, 0.0) and m.entries[0]["s"] == -1   # 다음엔 일찍 감지 않고, 잘 돌면 그대로
   _drive(m, help_=True)
-  assert m.entries == []                                   # 거들면 보통(0.1초)으로
+  assert m.entries == []                                   # 거들면 보통(0.05초)으로
   for _ in range(3):
     _drive(m, help_=True)
-  assert _drive(m, over_at=60)[0] == 0.30 and level(m.entries[0]) == 1   # 2단계에서 과하면 1단계로
+  assert _drive(m, over_at=60)[0] == 0.20 and level(m.entries[0]) == 1   # 2단계에서 과하면 1단계로
 
 
 def test_short_blip_driver_help_or_unwinding_is_not_over_rotation():
@@ -189,7 +189,7 @@ def test_back_to_back_turns_are_judged_separately():
     _wind(m, "L", 2.0, 190, 0, 0.0)
     assert m.entries[0]["s"] == -1                         # 첫 회전 것으로 기억
     m.entries = []
-    assert _wind(m, second, 55.0, 0, 80, 0.0)[-1] == 0.10 and not m.turn["cut"]   # 둘째 회전은 새로 시작
+    assert _wind(m, second, 55.0, 0, 80, 0.0)[-1] == 0.05 and not m.turn["cut"]   # 둘째 회전은 새로 시작
 
 
 def test_slow_unwind_nav_blink_and_log_only_mode():

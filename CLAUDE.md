@@ -59,7 +59,7 @@
 - 값은 `carrot_settings.json`의 min~max 안이어야 한다(시험이 검사).
 - 새 설정을 만들면 `openpilot/common/params_keys.h`, `openpilot/selfdrive/carrot_settings.json`(그룹 목록 포함), `carrot/server/tests/test_settings_schema.py`의 K9 항목 수를 함께 고친다.
 - 설정을 새로 만들거나 묶음 값을 바꾸면 `carrot_settings.json`의 `k9_value`(적정값)와 `k9_detail`(눌렀을 때 나오는 설명)도 함께 고치고, `menu` 목록에도 이름을 넣는다. 시험이 검사한다.
-- 현재 마지막 묶음: 34 (2026-12-24).
+- 현재 마지막 묶음: 35 (2026-12-24).
 
 ## 5. K9 항목과 검증 상태 (2026-12-18 교차검증, 로그 429구간)
 | 항목 | 지금 값 | 실차 로그 확인 |
@@ -76,7 +76,7 @@
 | K9ExitMemMode | 2 | 학습·통과 확인. 기억한 나들목 앞 감속은 실차 미확인 |
 | K9LeadAvoidMode | 4 | 자동 추월·복귀(12-19). 판단만 확인, 자동 추월은 실차 미확인 |
 | K9CurveLearnMode | 2 | 반경대별 5건이 차야 적용 |
-| K9ExitHugMode / K9ForkLateCut / K9AtcLeftAuto | 2 / 20 / 1 | 재생만, 실차 미확인 |
+| K9ExitHugMode / K9ForkLateCut / K9AtcLeftAuto | 2 / 40 / 1 | 재생만, 실차 미확인 |
 | K9ForkCancelHold | 5 | 실차 미확인 |
 | K9EdgeAvoidMode / K9CenterPassMode | 2 / 2 | **한 번도 작동한 적 없음. 12-18 조향 방향 오류 수정. 첫 작동 로그에서 방향부터 확인** |
 | K9StopObstacleMode / K9AtcGapMode | 2 / 2 | 해당 장면 없어 미확인 |

@@ -1401,7 +1401,7 @@ class DesireHelper:
               if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = not earlier_exit and not oem_bsd
-                # K9: 분기점까지 남은 시간이 너무 짧으면(기본 2초) 차가 스스로 시작하지 않는다(무리한 진입 방지).
+                # K9: 분기점까지 남은 시간이 너무 짧으면(기본 2초, 진욱님 차는 묶음 35로 4초) 차가 스스로 시작하지 않는다(무리한 진입 방지).
                 # 운전자가 핸들에 힘을 주면 이 조건과 상관없이 시작한다. K9ForkLateCut 0.1초 단위, 0이면 끔.
                 if can_start and self.k9ForkLateCut > 0 and self.atc_type in ("fork left", "fork right"):
                   k9_left = getattr(carrotMan, "xDistToTurn", None)
