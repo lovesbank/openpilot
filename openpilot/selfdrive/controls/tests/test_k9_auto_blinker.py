@@ -348,3 +348,19 @@ def test_blinker_first_only_when_the_lamp_is_really_sent():
     for _ in range(400):
       dh._update_params_periodic()
     assert (dh.k9AutoBlinker, dh.k9BlinkerNoChange) == want, (auto, park, nochange)
+
+
+def test_side_cam_request_is_separate_from_blinker():
+  dh = _dh(0)
+  dh.k9SideCam = 1
+  dh.lane_change_state, dh.lane_change_direction = LaneChangeState.laneChangeStarting, LaneChangeDirection.left
+  assert dh._k9_blinker_side(_cs(), _cm(), True) == BLINKER_LEFT
+  dh.k9SideCam = 0
+  assert dh._k9_blinker_side(_cs(), _cm(), True) == BLINKER_NONE
+  for prompt, want in (("return:laneRight", BLINKER_RIGHT), ("slow:laneLeft", BLINKER_LEFT), ("", BLINKER_NONE)):
+    dh.k9Prompt, dh._k9_prompt_frames = prompt, 10
+    assert dh._k9_cam_prompt_side(True) == want
+    assert dh._k9_cam_prompt_side(False) == BLINKER_NONE
+  cc = NS(leftBlinker=False, rightBlinker=False)
+  set_k9_blinkers(cc, NS(desireLog="x |K9SC:R |K9XM:a"), True)
+  assert (cc.leftBlinker, cc.rightBlinker) == (False, True)

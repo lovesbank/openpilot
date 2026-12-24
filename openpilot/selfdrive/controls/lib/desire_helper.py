@@ -351,6 +351,7 @@ class DesireHelper:
     self._k9_model = None
     self.k9AutoBlinker = 0          # 1: 차가 스스로 옮기거나 돌 때 깜빡이 요청(K9BL 표시)
     self.k9BlinkerNoChange = 0      # 1: 운전자 깜빡이만으로는 차로를 바꾸지 않음
+    self.k9SideCam = 0              # 1~3: 계기판 옆 카메라(K9SC 표시). 깜빡이와 별개
     self.k9OvertakeLever = 0        # 1: 추월은 진욱님이 왼쪽 깜빡이를 켰을 때만, 복귀는 깜빡이 없이 스스로
     self._k9_bl_turn = BLINKER_NONE
     self._k9_bl_turned = False
@@ -441,10 +442,11 @@ class DesireHelper:
       except Exception:
         self.k9MergeYieldMode = self.k9CamPoorMode = 0
       try:
+        self.k9SideCam = self.params.get_int("K9SideCam")
         self.k9AutoBlinker = self.params.get_int("K9AutoBlinker")
         self.k9BlinkerNoChange = self.params.get_int("K9BlinkerNoLaneChange")
       except Exception:
-        self.k9AutoBlinker = self.k9BlinkerNoChange = 0
+        self.k9AutoBlinker = self.k9BlinkerNoChange = self.k9SideCam = 0
       # 교차검증(12-22): 깜빡이가 실제로 나가는 조건(차 쪽 carcontroller와 같음)일 때만 '깜빡이 먼저 2초'를 씀.
       # 주차 시험 전이거나 시험에서 차가 등을 켰다고 표시하지 않았으면 깜빡이 자동은 꺼진 것으로 보고 원래 시점(알림 5초 등)대로 함
       try:
@@ -1661,7 +1663,11 @@ class DesireHelper:
     if self.k9CamPoorMode > 0 and self.k9_cam.alert:
       k9_parts.append("K9CAMP:1")                      # 화면·소리 알림용
     k9_bl = self._k9_blinker_side(carstate, carrotMan, lateral_active, atc_valid)
-    if k9_bl != BLINKER_NONE:
+    if self.k9SideCam > 0:                      # 옆 카메라: 옮기기 전 알림 때부터(깜빡이로는 쓰지 않음)
+      k9_sc = k9_bl or self._k9_cam_prompt_side(lateral_active)
+      if k9_sc != BLINKER_NONE:
+        k9_parts.append("K9SC:L" if k9_sc == BLINKER_LEFT else "K9SC:R")
+    if k9_bl != BLINKER_NONE and self.k9AutoBlinker > 0:
       k9_parts.append("K9BL:L" if k9_bl == BLINKER_LEFT else "K9BL:R")   # 깜빡이 요청(controlsd → carcontroller)
     if self.k9_merge.state:
       k9_parts.append(self.k9_merge.log())      # OPEN 합류 가능, HOLD 속도만 유지
@@ -1864,6 +1870,11 @@ class DesireHelper:
       self.k9_cam.update(DT_MDL, False, 0.0, 1.0)
       self.k9AvoidLog, self._k9_log_frames = f"K9CAM:ERR:{type(e).__name__}", int(2.0 / DT_MDL)
 
+  def _k9_cam_prompt_side(self, lateral_active):
+    """옆 카메라용: 차로를 옮기겠다는 알림이 떠 있는 쪽."""
+    p = str(self.k9Prompt or "") if lateral_active and self._k9_prompt_frames > 0 else ""
+    return BLINKER_LEFT if p.endswith("laneLeft") else BLINKER_RIGHT if p.endswith("laneRight") else BLINKER_NONE
+
   def _k9_blinker_side(self, carstate, carrotMan, lateral_active, route_ok=True):
     """K9(12-22 진욱님): 차가 켤 깜빡이 쪽. 차로를 실제로 옮기는 동안(추월·복귀·나들목·시내), 그리고 경로의 좌·우회전과 분기.
     - 회전: 40m(또는 4초 거리) 앞부터, 돌기 시작했으면 핸들이 25도 안으로 풀릴 때까지(내비가 먼저 다음 안내로 넘어가도 유지)
@@ -1871,7 +1882,7 @@ class DesireHelper:
     - 핸들 보조가 꺼져 있거나 운전자가 반대쪽 깜빡이·비상등을 켜면 켜지 않음"""
     try:
       v = float(carstate.vEgo)
-      if self.k9AutoBlinker <= 0 or not (lateral_active or bool(getattr(carstate, "latEnabled", False))):
+      if (self.k9AutoBlinker <= 0 and getattr(self, "k9SideCam", 0) <= 0) or not (lateral_active or bool(getattr(carstate, "latEnabled", False))):
         self._k9_bl_turn, self._k9_bl_turned, self._k9_bl_hold = BLINKER_NONE, False, 0.0
         return BLINKER_NONE
       lamps = int(bool(carstate.leftBlinker)) | (int(bool(carstate.rightBlinker)) << 1)
