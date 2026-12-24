@@ -160,6 +160,16 @@ def test_helper_blinker_to_request():
         return r, i * DT_MDL
     return None, n * DT_MDL
   assert go(int(30.0 / DT_MDL))[0] is None                  # 깜빡이를 안 켜면 끝까지 안 함
+  # 되살린 '깜빡이만으로 차선변경'이 추월을 가로채지 않게: 느린 앞차가 있으면 옆이 막혀 알림이 없어도 추월로 표시
+  cs.leftBlinker = cs.leftBlindspot = True
+  dh._k9_lead_avoid(cs, cm, rs, True, 0)
+  assert dh._k9_lever_wait
+  rs.leadOne.vLead = 99 * KPH
+  dh._k9_lead_avoid(cs, cm, rs, True, 0)
+  assert not dh._k9_lever_wait
+  rs.leadOne.vLead, cs.leftBlinker, cs.leftBlindspot = 88 * KPH, False, False
+  dh.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=4))
+  assert go(int(9.0 / DT_MDL))[0] is None
   cs.leftBlinker, dh.lane_change_state = True, log.LaneChangeState.preLaneChange
   r, t = go(int(5.0 / DT_MDL))
   assert r == 'laneLeft' and 0.8 <= t <= 1.3

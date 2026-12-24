@@ -350,6 +350,9 @@ class DesireHelper:
     self.k9OvertakeFast = 0
     self._k9_model = None
     self.k9AutoBlinker = 0          # 1: 차가 스스로 옮기거나 돌 때 깜빡이 요청(K9BL 표시)
+    self.k9BlinkerChange = 0        # 1: 운전자가 깜빡이만 켜도 그쪽으로 차로를 바꿈(12-24 되살림, 기본 끔)
+    self._k9_lever_wait = False     # 왼쪽 깜빡이가 '추월'로 쓰이는 중(느린 앞차가 있음)
+    self._k9_merge_lamp = False     # 합류하려고 켠 깜빡이(꺼질 때까지)
     self.k9BlinkerNoChange = 0      # 1: 운전자 깜빡이만으로는 차로를 바꾸지 않음
     self.k9SideCam = 0              # 1~3: 계기판 옆 카메라(K9SC 표시). 깜빡이와 별개
     self.k9OvertakeLever = 0        # 1: 추월은 진욱님이 왼쪽 깜빡이를 켰을 때만, 복귀는 깜빡이 없이 스스로
@@ -465,6 +468,11 @@ class DesireHelper:
         self.k9OvertakeLever = 0
       if self.k9OvertakeLever > 0:
         self.k9AutoBlinker, self.k9BlinkerNoChange = 0, 1
+      # K9(12-24 진욱님): 깜빡이만으로 차로 바꾸기를 되살림(기본 0). 차가 깜빡이를 켜는 동안에는 연달아 옮길 수 있어 쓰지 않음
+      try:
+        self.k9BlinkerChange = self.params.get_int("K9BlinkerLaneChange") if self.k9AutoBlinker <= 0 else 0
+      except Exception:
+        self.k9BlinkerChange = 0
       try:
         self.k9CitySolidCross = self.params.get_int("K9CitySolidCross")
       except Exception:
@@ -983,7 +991,9 @@ class DesireHelper:
     # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
     # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
     self.k9_navi_trusted = self._k9_navi_trust()
+    self._k9_lever_wait = False
     self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
+    self._k9_merge_lamp = bool((self._k9_merge_lamp or self.k9_merge.state) and (carstate.leftBlinker or carstate.rightBlinker))
     k9_avoid_remote = self._k9_avoid_auto(carstate, carrotMan, radarState, lateral_active)
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
@@ -1458,7 +1468,10 @@ class DesireHelper:
               else:
                 self._k9_bl_fsm_t = 0.0
               # K9(12-22): 운전자가 깜빡이만 켠 것으로는 옮기지 않음. 그쪽으로 핸들까지 밀면 옮김
-              if can_start and self.k9BlinkerNoChange > 0 and driver_enabled and not torque_applied:
+              # K9BlinkerLaneChange 1이면 깜빡이만으로도 옮김. 추월을 기다리는 중이면 추월 쪽 확인(앞 간격 등)을, 합류 중이면 합류 쪽 확인을 따름
+              k9_lamp_ok = (self.k9BlinkerChange > 0 and not self.k9_merge.state and not self._k9_merge_lamp and not self._k9_lever_wait and
+                            not (self._k9_prompt_frames > 0 and str(self.k9Prompt).startswith("slow:")))
+              if can_start and self.k9BlinkerNoChange > 0 and driver_enabled and not torque_applied and not k9_lamp_ok:
                 can_start = False
               if can_start and self._k9_onc_latch and not torque_applied:
                 can_start = False
@@ -2636,6 +2649,7 @@ class DesireHelper:
         # 넓은 갓길은 차로로 보지 않음(위 '마지막 차로' 판단과 같은 기준)
         x.right_lane = bool(self.right.lane_available and not (self.right.lane_exist_count.counter <= 0 and self.right.dist_to_edge < 3.2))
       out = judge.update(x)
+      self._k9_lever_wait = bool(judge.cfg.lever and x.lever_left and not judge.lever_used and judge._lever_valid(x))
       if judge.cfg.lever and not out and judge.ret is None and str(self.k9Prompt).startswith("slow:"):
         self._k9_prompt_frames = 0        # 추월할 이유가 사라졌으면 알림도 거둠(깜빡이가 켜져 있어도 옮기지 않음)
       elif not moving and judge.cfg.lever and x.lever_left and judge.ret is not None and judge.ret['phase'] == 'going' and str(self.k9Prompt).startswith("slow:"):
