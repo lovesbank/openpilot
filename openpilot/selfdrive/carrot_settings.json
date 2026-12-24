@@ -5853,7 +5853,7 @@
       "title": "K9 옆 카메라 화면(0)",
       "descr": "깜빡이 화살표와 소리 없이 계기판에 옆 카메라 화면만 띄움.",
       "k9_value": 0,
-      "k9_detail": "■ 하는 일\n깜빡이 화살표와 소리 없이 계기판에 옆 카메라 화면만 띄움. 바깥 깜빡이는 켜지 않음.\n\n■ 고르는 값\n0: 끔\n1: 필요할 때만. 후측방 경고등이 켜지거나, 차가 스스로 차로를 옮기거나 좌·우회전할 때 그쪽\n2: 항상 왼쪽(오른쪽이 필요할 때는 오른쪽)\n3: 항상 오른쪽(왼쪽이 필요할 때는 왼쪽)\n\n■ 먼저 확인하기\nP단에 세우고 2를 골라 왼쪽 화면이 제대로 나오는지, 3을 골라 오른쪽도 나오는지 봄. 안 나오거나 검은 화면이면 0. 잘 나오면 1, 2, 3 가운데 고름.\n\n■ 주의\n실제 차에서 아직 확인 안 됨. 화면이 계기판 한쪽을 가림. 깜빡이 레버를 직접 켜면 순정대로 나옴. P단과 D단에서만 작동.",
+      "k9_detail": "■ 하는 일\n깜빡이 화살표와 소리 없이 계기판에 옆 카메라 화면만 띄움. 바깥 깜빡이는 켜지 않음.\n\n■ 고르는 값\n0: 끔\n1: 필요할 때만. 후측방 경고등이 켜지거나, 차가 스스로 차로를 옮기거나 좌·우회전할 때 그쪽\n2: 항상 왼쪽(오른쪽이 필요할 때는 오른쪽)\n3: 항상 오른쪽(왼쪽이 필요할 때는 왼쪽)\n\n■ 먼저 확인하기\nP단에 세우고 2를 골라 왼쪽 화면이 제대로 나오는지, 3을 골라 오른쪽도 나오는지 봄. 안 나오거나 검은 화면이면 0. 잘 나오면 1, 2, 3 가운데 고름.\n\n■ 주의\n이 차의 시험(12월 25일)에서 검은 화면만 나옴. 0이 맞음. 깜빡이 레버를 직접 켜면 순정대로 나옴. P단과 D단에서만 작동.",
       "egroup": "LAT",
       "etitle": "K9 cluster side camera(0)",
       "edescr": "Shows only the blind-spot camera on the cluster, without the turn arrow or sound. 0: off, 1: the side with a blind-spot warning or toward which the car itself moves or turns, 2: always left, 3: always right. Check in P first; set 0 if nothing or a black picture appears.",
