@@ -422,3 +422,26 @@ def test_stay_in_middle_lane_after_overtake():
   assert 'laneRight' in out
   out, j = passed(True, False)
   assert not any(out) and j.ret is None
+
+
+def test_own_blinker_beats_exit_lane_keeping():
+  """12-25 로그 00000207 4018초: 오른쪽 출구 4.5km 전, 느린 앞차를 깜빡이로 추월하려 했는데 '출구 차로 지키기'가 막음."""
+  def go(blinker):
+    dh, cs, cm, rs = _ov(autobl=0, prompt="")
+    dh.k9OvertakeLever, dh._k9_prompt_frames, dh.k9OvertakeColor = 1, 0, 0
+    dh._k9_exit_keep = lambda *a: True
+    cs.vEgo, cs.vCruise, cs.steeringTorque, cs.brakePressed = 90 * KPH, 100.0, 0.0, False
+    cm.vTurnSpeed = 0
+    rs.leadOne = NS(status=True, dRel=45.0, vLead=79 * KPH, vRel=0.0, modelProb=0.99, aLeadK=0.0, radar=True, radarTrackId=3)
+    for s in (dh.left, dh.right):
+      s.lane_change_available_geom, s.lane_line_info_mod = True, 0
+    from openpilot.cereal import log
+    for i in range(int(14.0 / DT_MDL)):
+      if i == int(9.0 / DT_MDL) and blinker:
+        cs.leftBlinker, dh.lane_change_state = True, log.LaneChangeState.preLaneChange
+      dh._k9_lead_avoid(cs, cm, rs, True, 0)
+      r = dh._k9_avoid_auto(cs, cm, rs, True)
+      if r:
+        return r
+    return None
+  assert go(True) == 'laneLeft' and go(False) is None

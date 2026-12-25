@@ -2014,7 +2014,10 @@ class DesireHelper:
         self._k9_avoid_wait = 0
         self._k9_bl_pre, self._k9_bl_pre_hold = BLINKER_NONE, 0
         return None
-      if p.startswith("slow:") and self._k9_exit_keep(carrotMan, left):   # K9(12-21): 출구 차로 지키기
+      # K9(12-25 진욱님 "고속도로에서는 무조건 깜빡이 켜면 추월", 로그 00000207 4018·4046초: 출구 4.5km 전 깜빡이 추월이 두 번 막힘):
+      # 진욱님이 직접 왼쪽 깜빡이를 켰으면 출구 차로 지키기보다 깜빡이가 먼저. 출구 2km 안은 판단기가 따로 막음
+      k9_own_lamp = bool(self.k9OvertakeLever > 0 and left and carstate.leftBlinker and not carstate.rightBlinker)
+      if p.startswith("slow:") and not k9_own_lamp and self._k9_exit_keep(carrotMan, left):   # K9(12-21): 출구 차로 지키기
         self._k9_avoid_wait = 0
         self._k9_prompt_frames = 0
         self.k9AvoidLog = "K9AV:KEEP"
@@ -2747,7 +2750,8 @@ class DesireHelper:
       self.k9AvoidLog = f"K9AV:ERR:{type(e).__name__}"
       self._k9_log_frames = int(2.0 / DT_MDL)
       return None
-    if out and str(judge.reason).startswith("slow:") and self._k9_exit_keep(carrotMan, str(judge.reason).endswith("laneLeft")):
+    if out and str(judge.reason).startswith("slow:") and not (judge.cfg.lever and x.lever_left) and \
+       self._k9_exit_keep(carrotMan, str(judge.reason).endswith("laneLeft")):
       # 교차검증: 판단기가 '요청 대기'에 들어가면 40초 동안 정지 차량 회피까지 막히므로 대기 상태를 바로 풀어 줌
       judge.pending, judge.pending_t, judge.ret = None, 0.0, None
       self.k9AvoidLog = "K9AV:KEEP"           # K9(12-21): 출구 차로에서는 느린 앞차 추월 알림도 안 띄움
