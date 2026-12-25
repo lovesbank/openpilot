@@ -16,6 +16,7 @@ from openpilot.common.git import get_short_branch
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.locationd.calibrationd import MIN_SPEED_FILTER
+from openpilot.selfdrive.selfdrived.k9_hints import Hints
 from openpilot.system.micd import SAMPLE_RATE, SAMPLE_BUFFER
 from openpilot.selfdrive.ui.feedback.feedbackd import FEEDBACK_MAX_DURATION
 from openpilot.system.hardware import HARDWARE
@@ -479,6 +480,16 @@ def k9_lane_wait_alert(text, audible):
     return Alert(text, "", status, AlertSize.none,
                  Priority.LOW, VisualAlert.none, audible, .1)
   return alert
+
+
+k9_hints = Hints()     # selfdrived가 매 주기 갱신
+
+
+def k9_cam_poor_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
+  """차선을 놓침(시속 60 위)·차선 없는 길·회전이 모자란 까닭. 무엇인지는 selfdrived가 k9_hints에 적어 둠."""
+  title, text, sound = Hints.TEXT.get(k9_hints.key, ("차선이 잘 안 보입니다", "핸들을 잡아 주세요", True))
+  return Alert(title, text, AlertStatus.userPrompt if sound else AlertStatus.normal, AlertSize.mid,
+               Priority.LOW if k9_hints.key else Priority.MID, VisualAlert.none, AudibleAlert.prompt if sound else AudibleAlert.none, .2)
 
 
 _k9_lever = [-10.0, False]
@@ -1257,10 +1268,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
   # K9(12-24) 카메라가 내 차로 양쪽 선을 모두 놓침(2초 넘게)
   EventName.k9CamPoor: {
-    ET.PERMANENT: Alert(
-      "차선이 잘 안 보입니다", "핸들을 잡아 주세요",
-      AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+    ET.PERMANENT: k9_cam_poor_alert,
   },
   EventName.k9ExitWaitLeft: {
     ET.WARNING: Alert(

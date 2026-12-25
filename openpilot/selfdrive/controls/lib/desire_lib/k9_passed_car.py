@@ -23,19 +23,58 @@ MAX_N = 8
 # 기록에서 잰 오차(99%)가 5초 5.6m, 10초 14m, 15초 22.6m → 1초마다 1.5m 더 띄움. 다가오는 중이면 5초치 더.
 # 이 거리를 넘기 전에는 시간이 지났다고 잊지 않음(전에는 25초 뒤 잊어 로그 00000206 1388초에 다가오는 차 앞으로 복귀)
 RET_ERR_MPS, RET_CLOSING_S = 1.5, 5.0
+CROSS_S = 3.0          # 손으로 차로를 넘은 뒤 자리 잡을 때까지
 PAST_MAX, PAST_FAR_M, PAST_MAX_S = 30, 300.0, 240.0
+
+
+class HandCross:
+  """차선을 넘었나(왼쪽 -1, 오른쪽 1, 아니면 0). 손으로 옮긴 것은 차선변경 상태에 안 나오므로 내 차로 양쪽 선으로 봄(선은 오른쪽 +).
+  왼쪽으로 넘으면 발밑(0.7m 안)까지 온 왼쪽 선이 다음 선(2.1m 밖)으로 바뀌고, 동시에 오른쪽 선이 발밑이 됨. 양쪽이 함께 바뀔 때만 인정.
+  넘는 동안은 줄 믿음이 0.1 아래로 떨어지고(로그 78번 모두) 넘은 뒤 되살아나므로, 믿음은 넘은 뒤 것만 봄."""
+  NEAR, FAR, BACK_S, PROB = 0.8, 1.9, 1.5, 0.4
+
+  def __init__(self):
+    self.t = {-1: 99.0, 1: 99.0}      # 그쪽 선이 발밑, 반대쪽 선은 멀리 있던 뒤 지난 시간
+
+  def update(self, dt, left_y, right_y, left_p, right_p):
+    self.t = {k: v + dt for k, v in self.t.items()}
+    sure = min(left_p, right_p) >= self.PROB
+    at_left, at_right = left_y > -self.NEAR and right_y > self.FAR, right_y < self.NEAR and left_y < -self.FAR
+    out = 0
+    if at_right:                      # 지금 오른쪽 선이 발밑: 방금까지 왼쪽 선이 발밑이었으면 왼쪽으로 넘은 것
+      out = -1 if sure and self.t[-1] < self.BACK_S else 0
+      self.t[1] = 0.0
+    elif at_left:
+      out = 1 if sure and self.t[1] < self.BACK_S else 0
+      self.t[-1] = 0.0
+    if out:
+      self.t[out] = 99.0
+    return out
 
 
 class PassedCar:
   def __init__(self):
     self.tracks = []       # 보이는 차: {d, va(절대 속도), seen, miss}
     self.ghosts = []       # 사라진 차: {d, va, age}
+    self.away_t = 0.0      # 이쪽에서 멀어진 뒤 지우기를 막는 남은 시간
+    self.cross_t = 0.0     # 이쪽 차로로 넘어온 뒤 기억을 지우기까지 남은 시간
     self.lost = False      # 막 안 보이기 시작한 차가 있음
     self.past = []         # 복귀 판단용: 사라진 차 전부 {d, va, age, ok(충분히 벌어진 적 있음)}
 
   def forget_past(self):
     """차로가 바뀌어 '오른쪽 차로'가 달라졌을 때 복귀 판단용 기억만 비움."""
     self.past = []
+
+  def crossed_into(self):
+    """이쪽 차로로 내가 들어옴(12-25, 로그 0000020a 2942초): 셈으로만 기억하던 이쪽 차는 이제 내 차로 뒤차이므로 잊음.
+    전에는 그 기억이 18초 이어져 다음 왼쪽 이동까지 막음. 지금 보이는 차·사각지대 신호·복귀용 기억은 그대로.
+    재생 확인: 넘자마자 지우면 켜진 깜빡이로 곧바로 한 차로를 더 옮기려 함 → CROSS_S 동안 그대로 막고, 그 뒤 '넘기 전에 사라진 차'만 지움."""
+    if self.away_t <= 0.0:
+      self.cross_t = CROSS_S
+
+  def crossed_away(self):
+    """이쪽 차로에서 멀어짐. 교차검증(12-25): 넘어갔다 곧 돌아오면 기억하던 차가 다시 바로 옆 차로이므로 HOLD_MAX_S 동안은 돌아와도 지우지 않음."""
+    self.cross_t, self.away_t = 0.0, HOLD_MAX_S
 
   def return_block(self, v_ego):
     """차가 스스로 이쪽으로 돌아가면 안 되는가(위 RET_ 기준)."""
@@ -110,6 +149,11 @@ class PassedCar:
       p["d"] += (p["va"] - v_ego) * dt
     self.past = sorted((p for p in self.past if -PAST_FAR_M < p["d"] < TRACK_M and p["age"] < PAST_MAX_S),
                        key=lambda p: -p["d"])[:PAST_MAX]
+    self.away_t = max(0.0, self.away_t - dt)
+    if self.cross_t > 0.0:
+      self.cross_t -= dt
+      if self.cross_t <= 0.0:
+        self.ghosts = [g for g in self.ghosts if g["age"] < CROSS_S + 1.5]     # 넘는 도중에 사라진 차도 남김
     need, out = self.need_m(v_ego), []
     for g in self.ghosts:
       g["age"] += dt

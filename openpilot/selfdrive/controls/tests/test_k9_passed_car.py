@@ -116,3 +116,57 @@ def test_driver_blinker_uses_short_distance():
     near.append(p.near(v))
   assert all(near[:int(4 / DT)]) and 5.0 < near.index(False) * DT < 7.0
   assert 10.0 < full.index(False) * DT < 13.0
+
+
+def _cross(frames, sec=0.5):
+  from openpilot.selfdrive.controls.lib.desire_lib.k9_passed_car import HandCross
+  x = HandCross()
+  return [r for f in frames for _ in range(round(sec / 0.05)) for r in [x.update(0.05, *f)] if r]
+
+
+def test_hand_cross():
+  mid, end_l, end_r = (-1.7, 1.7, .9, .9), (-0.3, 3.0, .05, .03), (-3.0, 0.3, .05, .03)
+  assert _cross([mid, end_l, (-3.1, 0.2, .8, .9), (-1.8, 1.5, .9, .9)]) == [-1]      # 넘는 동안은 줄 믿음이 낮음
+  assert _cross([mid, end_r, (-0.2, 3.1, .9, .9), (-1.8, 1.5, .9, .9)]) == [1]
+  assert _cross([mid, end_l, mid]) == []                                             # 선에 붙었다 돌아옴
+  assert _cross([mid, (-3.1, 0.2, .9, .9), mid]) == []                               # 바뀌기 전 모습이 없음
+  assert _cross([end_l] + [mid] * 4 + [(-3.1, 0.2, .9, .9)]) == []                   # 1.5초 넘게 지남
+  assert _cross([mid, end_l, (-3.1, 0.2, .1, .1)]) == []                             # 넘은 뒤에도 줄이 안 보이면 인정 안 함
+
+
+def test_crossed_into_forgets_only_guessed_cars():
+  z = PassedCar()
+  for _ in range(40):
+    z.update(0.05, 14.0, [(6.0, 3.3, -1.0)])
+  for _ in range(45):
+    assert z.update(0.05, 14.0, [])
+  past = len(z.past)
+  assert z.ghosts and past
+  z.crossed_into()
+  r = [z.update(0.05, 14.0, []) for _ in range(70)]
+  assert all(r[:58]) and not any(r[61:]) and len(z.past) == past      # 3초는 그대로 막고 그 뒤 잊음. 복귀용 기억은 남음
+
+
+def test_crossed_into_keeps_cars_lost_after_the_crossing():
+  z = PassedCar()
+  z.crossed_into()
+  for _ in range(20):
+    z.update(0.05, 14.0, [(6.0, 3.3, -1.0)])
+  assert all(z.update(0.05, 14.0, []) for _ in range(80))             # 넘은 뒤 새 옆 차로에서 사라진 차는 계속 막음
+
+
+def test_out_and_back_keeps_the_car_beside():
+  """교차검증(12-25): 왼쪽으로 넘었다 2초 뒤 돌아옴. 양쪽 다 원래 옆 차로의 차라 지우지 않음."""
+  left, right = PassedCar(), PassedCar()
+  for z in (left, right):
+    for _ in range(40):
+      z.update(0.05, 14.0, [(3.0, 3.3, -0.6)])
+    for _ in range(20):
+      z.update(0.05, 14.0, [])
+  left.crossed_into()
+  right.crossed_away()
+  for _ in range(40):
+    assert left.update(0.05, 14.0, []) and right.update(0.05, 14.0, [])
+  right.crossed_into()
+  left.crossed_away()
+  assert all(left.update(0.05, 14.0, []) and right.update(0.05, 14.0, []) for _ in range(120))

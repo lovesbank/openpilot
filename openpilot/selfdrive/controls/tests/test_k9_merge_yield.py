@@ -199,6 +199,7 @@ def test_full_camera_alert_and_event():
   _, logs, _ = _full(prob=0.1, mode=0, n=200)
   assert any(" |K9CAM:LOW" in q for q in logs) and any(" |K9CAMP:1" in q for q in logs)
   assert not any("K9CAM" in q for q in _full(prob=0.1, mode=0, cam=0, n=100)[1])
+  assert not any("K9CAM" in q for q in _full(prob=0.1, mode=0, n=200, against=lambda s: True)[1])    # 진욱님이 핸들을 미는 중(손으로 차로 변경)
   from openpilot.cereal import log
   from openpilot.selfdrive.selfdrived.events import ET, EVENTS
   assert ET.PERMANENT in EVENTS[log.OnroadEvent.EventName.k9CamPoor]
@@ -234,3 +235,14 @@ def test_exiting_car_is_not_a_merging_car():
   for k in range(100):                                                        # 옆 차로에 있다가 바깥으로 멀어짐 = 나가는 차
     out += run(m, DT, right_p=0.7, right_gap=5.5, objs=[(7, 50.0, 22.0, -3.0 - 0.05 * k)])
   assert out == []
+
+
+def test_camera_alert_keeps_slowing_when_the_driver_takes_the_wheel():
+  """교차검증(12-25): 흐림 알림을 보고 핸들을 잡아도(손 힘 150 넘음) 감속은 이어짐."""
+  n = [0]
+
+  def grab(s):
+    n[0] += 1
+    return 60 <= n[0] < 70
+  logs = _full(prob=0.1, mode=0, n=100, against=grab)[1]
+  assert " |K9CAM:LOW" in logs[-1]

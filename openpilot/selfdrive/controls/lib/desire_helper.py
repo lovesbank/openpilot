@@ -26,7 +26,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
-from openpilot.selfdrive.controls.lib.desire_lib.k9_passed_car import PassedCar
+from openpilot.selfdrive.controls.lib.desire_lib.k9_passed_car import HandCross, PassedCar
 from openpilot.selfdrive.controls.lib.desire_lib.k9_return_rule import ReturnFront, front_car, set_speed_ms
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
@@ -283,6 +283,7 @@ class DesireHelper:
     self._k9_fork_lamp_used = False
     self._k9_fork_lamp = False   # 왼쪽 분기 2km 안에서 진욱님이 켠 왼쪽 깜빡이
     self._k9_passed = (PassedCar(), PassedCar())
+    self._k9_cross = HandCross()
     self._k9_avoid_done = False      # 끝났는데 아직 판단부에 알리지 못함(핸들 보조가 잠깐 끊긴 때)
     self.k9AvoidLog = ""
     self._k9_log_frames = 0
@@ -321,6 +322,7 @@ class DesireHelper:
     self._k9_yield_own = ""      # 지금 차선변경이 비켜 주기가 시작한 것이면 그쪽('L'/'R')
     self._k9_yield_bad = 0
     self.k9_cam = CamPoor()
+    self._k9_cam_hand = 0.0
     self._k9_atc_dist = 0.0
     self._k9_merge_bad = 0
     # K9(12-23) 분리대 있는 80 국도 추월: 차선 색으로 판단해 기록만(차는 움직이지 않음). 색 자료는 modeld가 넣어 줌
@@ -836,6 +838,11 @@ class DesireHelper:
     # K9(12-25, 로그 00000204 1110초): 막 앞질러 앞 레이더에서 사라진 옆 차는 뒤로 충분히 멀어질 때까지 사각지대 차로 넘겨 줌
     k9_pl = k9_pr = lamp_l = lamp_r = False
     try:
+      k9_x = self._k9_cross.update(DT_MDL, float(modeldata.laneLines[1].y[0]), float(modeldata.laneLines[2].y[0]),
+                                   float(modeldata.laneLineProbs[1]), float(modeldata.laneLineProbs[2]))
+      if k9_x:
+        self._k9_passed[0 if k9_x < 0 else 1].crossed_into()
+        self._k9_passed[1 if k9_x < 0 else 0].crossed_away()
       k9_pl = self._k9_passed[0].update(DT_MDL, v_ego, [(o.dRel, o.yRel, o.vRel) for o in radarState.leadsLeft])
       k9_pr = self._k9_passed[1].update(DT_MDL, v_ego, [(o.dRel, o.yRel, o.vRel) for o in radarState.leadsRight])
       # 진욱님이 직접 그쪽 깜빡이를 켰으면 바로 옆·뒤에 있을 때만 막음(전에는 1초 거리까지 기다려 5초 넘게 막힘)
@@ -2111,7 +2118,11 @@ class DesireHelper:
     """K9(12-24 진욱님) 카메라가 내 차로 양쪽 선을 모두 못 믿는 상태가 2초 이어지면 알림(차로 변경·회전·분기 앞은 빼고)."""
     try:
       near = int(carrotMan.xTurnInfo) in (1, 2, 3, 4) and -50.0 < float(carrotMan.xDistToTurn) < 300.0
-      use = bool(self.k9CamPoorMode > 0 and lateral_active and self.lane_change_state == LaneChangeState.off and not near)
+      # K9(12-25, 로그 00000204 1561초·00000207 3614초): 손으로 차로를 옮길 때도 차선 믿음이 2초쯤 0.1 아래로 떨어져 흐림으로 착각하고 속도를 줄임.
+      # 진욱님이 핸들을 쥐고 미는 동안과 그 뒤 1.5초는 흐림으로 보지 않음
+      self._k9_cam_hand = 1.5 if carstate.steeringPressed else max(0.0, self._k9_cam_hand - DT_MDL)
+      use = bool(self.k9CamPoorMode > 0 and lateral_active and self.lane_change_state == LaneChangeState.off and not near and
+                 (self._k9_cam_hand <= 0.0 or self.k9_cam.low))   # 교차검증: 이미 흐림으로 줄이는 중이면 알림대로 핸들을 잡아도 그대로 이어 감
       probs = modeldata.laneLineProbs
       self.k9_cam.update(DT_MDL, use, float(carstate.vEgo), max(float(probs[1]), float(probs[2])))
     except Exception as e:
