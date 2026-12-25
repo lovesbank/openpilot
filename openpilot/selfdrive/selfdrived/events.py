@@ -496,6 +496,20 @@ _k9_lever = [-10.0, False]
 _k9_left_car = [-10.0]   # 왼쪽에 차가 있던 마지막 시각
 
 
+def k9_return_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
+  """추월 뒤 복귀 안내. 깜빡이로 추월하는 방식(K9OvertakeLever)이면 복귀도 깜빡이를 켜야 옮김(12-25 진욱님)."""
+  now = time.monotonic()
+  if now - _k9_lever[0] > 5.0:
+    try:
+      _k9_lever[1] = Params().get_int("K9OvertakeLever") > 0
+    except Exception:
+      _k9_lever[1] = True
+    _k9_lever[0] = now
+  title, text = ("오른쪽 차로로 돌아갈까요?", "뒤를 보고 오른쪽 깜빡이를 켜면 옮깁니다") if _k9_lever[1] else \
+      ("오른쪽 차로로 돌아갑니다", "안전하면 스스로 옮깁니다 · 핸들을 반대로 밀면 취소")
+  return Alert(title, text, AlertStatus.normal, AlertSize.mid, Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2)
+
+
 def k9_overtake_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
   """K9 추월 알림. 깜빡이로 추월하는 방식(K9OvertakeLever)이면 '자동'이라고 하지 않는다. 설정은 5초에 한 번만 읽음."""
   now = time.monotonic()
@@ -1233,10 +1247,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
   },
   EventName.k9ReturnRight: {
-    ET.WARNING: Alert(
-      "오른쪽 차로로 돌아갑니다", "안전하면 스스로 옮깁니다 · 핸들을 반대로 밀면 취소",
-      AlertStatus.normal, AlertSize.mid,
-      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+    ET.WARNING: k9_return_alert,
   },
   # K9: 진출·회전을 위한 차선변경이 대기 중임을 알림(원래는 대기 중 화면 표시가 없어 차가 안 움직이는 것처럼 보였음)
   EventName.k9ExitWaitRight: {

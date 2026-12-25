@@ -1,4 +1,4 @@
-"""K9OvertakeLever: 왼쪽 깜빡이를 켜면 상황을 보고 추월, 복귀는 깜빡이 없이 스스로."""
+"""K9OvertakeLever: 왼쪽 깜빡이를 켜면 상황을 보고 추월, 복귀도 오른쪽 깜빡이를 켜야만."""
 from types import SimpleNamespace as NS
 
 from openpilot.common.realtime import DT_MDL
@@ -120,10 +120,17 @@ def test_no_overtake_without_driver_blinker():
     cs.leftBlinker = True
     setattr(cs, bad, True)
     assert _ov_run(dh, cs, cm, rs, 100)[-1][0] is None
-  dh, cs, cm, rs = _ov(autobl=0, prompt="return:laneRight")                                   # 복귀는 깜빡이 없이 1초 뒤
-  dh.k9OvertakeLever = 1
-  out = _ov_run(dh, cs, cm, rs, 100)
-  assert out[-1][0] == 'laneRight' and abs(len(out) * DT_MDL - 1.0) <= 0.1
+  for prompt in ("return:laneRight", "cancel:laneRight"):                                      # 복귀도 오른쪽 깜빡이를 켜야만(12-25)
+    dh, cs, cm, rs = _ov(autobl=0, prompt=prompt)
+    dh.k9OvertakeLever = 1
+    assert _ov_run(dh, cs, cm, rs, 100)[-1][0] is None
+    dh.k9Prompt, dh._k9_prompt_frames = prompt, 160
+    cs.rightBlinker = True
+    out = _ov_run(dh, cs, cm, rs, 100)
+    assert out[-1][0] == 'laneRight' and abs(len(out) * DT_MDL - 1.0) <= 0.1
+    dh, cs, cm, rs = _ov(autobl=0, prompt=prompt)
+    dh.k9OvertakeLever, cs.rightBlinker, cs.rightBlindspot = 1, True, True
+    assert _ov_run(dh, cs, cm, rs, 100)[-1][0] is None
 
 
 def test_params_turn_auto_blinker_off():
@@ -358,14 +365,19 @@ def test_passing_lane_return_goes_through_normal_return_path():
   dh.left.lane_exist_count.counter, dh.left.lane_change_available_geom, dh.left.dist_to_edge = 0, False, 2.5   # 왼쪽은 끝
   dh.right.dist_to_edge = 6.0
   dh.k9_cam_lane.lane = 1
-  moved = None
+  moved = asked = None
   for i in range(int(70.0 / DT_MDL)):
     dh._k9_lead_avoid(cs, cm, rs, True, 0)
     assert "ERR" not in dh.k9AvoidLog, dh.k9AvoidLog
-    moved = moved or dh._k9_avoid_auto(cs, cm, rs, True)
+    if dh._k9_prompt_frames > 0 and str(dh.k9Prompt).startswith("return:"):
+      asked = asked or i
+      cs.rightBlinker = (i - asked) * DT_MDL > 2.0                          # 알림이 뜨고 2초 뒤 진욱님이 오른쪽 깜빡이를 켬
+    r = dh._k9_avoid_auto(cs, cm, rs, True)
+    assert r is None or cs.rightBlinker                                     # 깜빡이 없이는 안 옮김(12-25)
+    moved = moved or r
     if moved:
       break
-    assert i * DT_MDL < 62.5
+    assert i * DT_MDL < 64.5
   assert moved == 'laneRight' and 60.0 <= i * DT_MDL
   # 교차검증: 알림이 뜬 뒤 핸들을 대면 취소되고, 놓아도 30초 안에는 다시 하지 않음
   dh, cs, cm, rs = _ov(autobl=0, prompt="")
@@ -382,6 +394,7 @@ def test_passing_lane_return_goes_through_normal_return_path():
     if held is None and dh._k9_kr_frames > 0:
       held = i
     cs.steeringPressed = held is not None and i - held < int(3.0 / DT_MDL)
+    cs.rightBlinker = bool(held is not None and i > held and dh._k9_prompt_frames > 0)    # 알림이 뜰 때마다 깜빡이로 답함
     r = dh._k9_avoid_auto(cs, cm, rs, True)
     if r:
       got.append((i - held) * DT_MDL)
