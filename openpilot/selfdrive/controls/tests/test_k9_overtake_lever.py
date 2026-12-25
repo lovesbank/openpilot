@@ -113,7 +113,7 @@ def test_no_overtake_without_driver_blinker():
   _ov_run(dh, cs, cm, rs, 40)
   cs.leftBlinker = True
   out = _ov_run(dh, cs, cm, rs, 100)
-  assert out[-1][0] == 'laneLeft' and abs(len(out) * DT_MDL - 1.0) <= 0.1                     # 켠 뒤 1초 안전 확인
+  assert out[-1][0] == 'laneLeft' and abs(len(out) * DT_MDL - 0.5) <= 0.1                     # 켠 뒤 0.5초 안전 확인(12-25, 전 1초)
   for bad in ("leftBlindspot", "steeringPressed"):
     dh, cs, cm, rs = _ov(autobl=0)
     dh.k9OvertakeLever = 1
@@ -172,7 +172,7 @@ def test_helper_blinker_to_request():
   assert go(int(9.0 / DT_MDL))[0] is None
   cs.leftBlinker, dh.lane_change_state = True, log.LaneChangeState.preLaneChange
   r, t = go(int(5.0 / DT_MDL))
-  assert r == 'laneLeft' and 0.8 <= t <= 1.3
+  assert r == 'laneLeft' and 0.4 <= t <= 0.8                # 12-25: 켜면 바로(전 1초)
   # 12-25: 느린 앞차가 사라져도 고속도로에서는 켜 둔 깜빡이로 옮김(옆이 비면). 지나갈 차가 없으니 복귀 추적은 없음
   dh.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=4))
   cs.leftBlinker, dh.lane_change_state = False, log.LaneChangeState.off
@@ -445,3 +445,33 @@ def test_own_blinker_beats_exit_lane_keeping():
         return r
     return None
   assert go(True) == 'laneLeft' and go(False) is None
+
+
+def test_new_blinker_while_passing_moves_left_again():
+  """12-25: 추월 뒤 복귀를 기다리는 중에 깜빡이를 새로 켜면 한 차로 더 왼쪽으로. 켜 둔 채인 깜빡이로는 안 함."""
+  from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import AvoidConfig, LeadAvoidJudge
+  for used, want in ((False, 'laneLeft'), (True, None)):
+    j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, lever_always=True))
+    j.ldash_t = 5.0
+    j.ret = {'phase': 'passing', 'dir': 'laneLeft', 'gap': 40.0, 't': 1.0, 'vlead': 20.0, 'wait': 0.0}
+    j.lever_prev, j.lever_used = used, used
+    out = j.update(base(left_ok=False, lever_ok=True, lever_left=True, blinker=True, v_ego=100 * KPH))
+    assert out == want
+
+
+def test_aborted_second_move_restores_return_tracking():
+  """교차검증(12-25): 추월 뒤 새로 켠 깜빡이 이동이 시작도 못 하고 끝나면 앞 추월의 복귀 추적이 남아 있어야 함."""
+  from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import AvoidConfig, LeadAvoidJudge
+  j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, lever_always=True))
+  j.ldash_t = 5.0
+  j.ret = {'phase': 'passing', 'dir': 'laneLeft', 'gap': 40.0, 't': 1.0, 'vlead': 20.0, 'wait': 0.0}
+  assert j.update(base(left_ok=False, lever_ok=True, lever_left=True, blinker=True, v_ego=100 * KPH)) == 'laneLeft'
+  assert j.ret['phase'] == 'going' and j.saved
+  j.ret = j.pending = None
+  j.update(base(left_ok=False, v_ego=100 * KPH))
+  assert j.ret['phase'] == 'passing' and j.ret['gap'] < 40.0 and j.saved is None
+  # 1초 넘게 직접 운전하면 되살리지 않음
+  j.saved, j.ret = dict(j.ret), None
+  for _ in range(int(1.2 / DT_MDL)):
+    j.manual(DT_MDL)
+  assert j.saved is None

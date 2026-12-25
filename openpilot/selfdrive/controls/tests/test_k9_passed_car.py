@@ -104,3 +104,15 @@ def test_ghost_blip_keeps_memory():
   assert all(run(p, v, [[]] * 10))
   out = run(p, v, [[(2.0, -3.5, -4.0)]] * 2 + [[]] * 60)
   assert all(out[2:])
+
+
+def test_driver_blinker_uses_short_distance():
+  """12-25 로그 00000206 542초: 사라진 지 4.4초(약 -20m)에는 아직 막고, 6초쯤이면 풀림. 스스로 옮길 때는 11초."""
+  p, v = PassedCar(), 28.6
+  run(p, v, [[(5.0 - 0.21 * i, -3.0, -4.2)] for i in range(20)])
+  full, near = [], []
+  for _ in range(int(14 / DT)):
+    full.append(p.update(DT, v, []))
+    near.append(p.near(v))
+  assert all(near[:int(4 / DT)]) and 5.0 < near.index(False) * DT < 7.0
+  assert 10.0 < full.index(False) * DT < 13.0

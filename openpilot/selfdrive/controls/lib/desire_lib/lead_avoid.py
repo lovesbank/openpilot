@@ -105,6 +105,7 @@ class AvoidInput:
   lead_track: int = 0              # 레이더 물체 번호(바뀌면 다른 차)
   right_lane: bool = True          # 오른쪽에 차로가 있음(cfg.lever일 때만 씀)
   pass_lane: bool = True           # 지금 맨 왼쪽(추월) 차로에 있음. cfg.stay_mid일 때만 씀
+  lever_ok: bool = False           # K9(12-25): 왼쪽 깜빡이를 직접 켰을 때 쓰는 옆 차로 확인(나보다 빠른 앞쪽 차는 40m가 아니라 1.2초 거리면 됨)
   lever_left: bool = False         # 진욱님이 왼쪽 깜빡이를 켬(비상등 제외). cfg.lever일 때만 씀
   tunnel: bool = False             # 터널 안: 새 추월·복귀·추월 취소를 쉼(정지 차량 회피는 그대로)
 
@@ -127,6 +128,7 @@ class LeadAvoidJudge:
     self.lever_used = False   # 이 깜빡이로 이미 한 번 옮겼음(껐다 켜야 다시)
     self.mid_t = 0.0          # 맨 왼쪽 차로가 아닌 채로 이어진 시간
     self.lever_bad = 0.0
+    self.saved = None         # 깜빡이를 새로 켜 덮어쓴 앞 추월의 복귀 추적(그 이동이 안 되면 되살림)
 
   def _gate(self, x: AvoidInput):
     c = self.cfg
@@ -144,6 +146,15 @@ class LeadAvoidJudge:
     self.cooldown = max(0.0, self.cooldown - x.dt)
     self.slow_cool = max(0.0, self.slow_cool - x.dt)
     self.reason = ''
+    if self.saved is not None:
+      # 교차검증(12-25): 새로 켠 깜빡이 이동이 시작도 못 하고 취소되면 앞 추월의 복귀 추적을 이어 감
+      self.saved['gap'] -= (x.v_ego - self.saved['vlead']) * x.dt
+      self.saved['t'] += x.dt
+      self.saved['hand'] = self.saved.get('hand', 0.0) + x.dt if x.driver_override else 0.0
+      if self.saved['hand'] >= c.return_touch_s - 1e-6 or x.lane_change_moving or x.lane_change_done or self.saved['t'] > c.return_timeout_s:
+        self.saved = None
+      elif self.ret is None and self.pending is None:
+        self.ret, self.saved = self.saved, None
     if x.tunnel and self.pending is not None and self.ret is not None and self.ret['phase'] in ('going', 'returning') and x.lane_change_idle:
       # K9(12-23): 터널에 들어섰는데 아직 옮기기 전인 추월·복귀 요청은 거둠. 남겨 두면 시간 초과 뒤 정지 차량 회피까지 30초 막힘
       self.pending = None
@@ -350,9 +361,14 @@ class LeadAvoidJudge:
   def _lever_overtake(self, x: AvoidInput, left_ok):
     """왼쪽 깜빡이를 켰을 때: 알림이 없었어도 앞에 느린 차가 있고 왼쪽이 비면 추월을 시작한다.
     점선 8초·옆 차 확인은 스스로 추월할 때와 같다. 옮긴 뒤 쉬는 60초와 왼쪽 차가 더 빠른지는 묻지 않는다."""
-    if not (self.cfg.lever and x.lever_left and left_ok) or self.lever_used or x.driver_override or self.ret is not None or \
-       self.pending is not None or not self._lever_valid(x):
+    # K9(12-25 진욱님 "내가 확인하고 깜빡이 넣는 것이니 바로 차선 바꿔"): 직접 켰을 때는 점선 확인 3초(전 8초)면 됨. 지금 점선인지·간격·사각지대는
+    # 실행 직전에 다시 확인(_k9_avoid_auto)
+    left_ok = left_ok or (x.lever_ok and self.ldash_t >= LEVER_DASHED_S)
+    # 앞 추월을 마치고 복귀를 기다리는 중(passing)에 깜빡이를 새로 켜면 한 차로 더 왼쪽으로(전에는 아무 반응이 없었음)
+    if not (self.cfg.lever and x.lever_left and left_ok) or self.lever_used or x.driver_override or \
+       (self.ret is not None and self.ret['phase'] != 'passing') or self.pending is not None or not self._lever_valid(x):
       return False
+    self.saved = dict(self.ret) if self.ret is not None else None
     slow = self._lever_slow(x)   # 느린 앞차가 없으면 그냥 왼쪽으로 옮기기만(지나갈 차가 없으니 복귀 추적도 없음)
     self.ret = {'phase': 'going', 'dir': 'laneLeft', 'gap': x.lead_drel if slow else 0.0, 'vlead': x.lead_vlead if slow else x.v_ego,
                 't': 0.0, 'plain': not slow}
@@ -360,6 +376,10 @@ class LeadAvoidJudge:
 
   def manual(self, dt):
     """핸들 보조가 꺼져 진욱님이 직접 운전하는 동안 부른다. 1초 넘으면 복귀 추적을 끝낸다."""
+    if self.saved is not None:     # 교차검증(12-25): 직접 운전하면 되살릴 복귀 추적도 끝냄
+      self.saved['off'] = self.saved.get('off', 0.0) + dt
+      if self.saved['off'] >= self.cfg.return_touch_s - 1e-6:
+        self.saved = None
     if self.ret is not None:
       self.ret['off'] = self.ret.get('off', 0.0) + dt
       if self.ret['off'] >= self.cfg.return_touch_s - 1e-6:
@@ -382,6 +402,9 @@ class LeadAvoidJudge:
     self.pending, self.pending_t = d, 0.0
     self.stop_t = self.slow_t = self.fast_t = 0.0
     return d if self.cfg.mode >= 2 else ('shadow:' + d)
+
+
+LEVER_DASHED_S = 3.0
 
 
 def slow_ahead(x, c):

@@ -12,7 +12,7 @@ NEAR_M = 25.0          # 이 거리 안에서 사라진 차만 기억
 TRACK_M = 80.0         # 이 거리 안의 차를 따라가며 봄(멀어져 가는 것과 사라진 것을 구분)
 MATCH_M = 8.0          # 셈한 자리에서 이 안에 보이면 같은 차
 MISS_S = 0.3           # 이만큼 안 보여야 '사라짐'(레이더가 한두 번 놓친 것은 이어서 봄)
-MOVING_MPS = 8.0       # 이보다 느린 것(가드레일·표지판·선 차)은 기억하지 않음
+MOVING_MPS = 6.0       # 이보다 느린 것(가드레일·표지판·선 차)은 기억하지 않음
 SEEN_S = 0.5           # 이만큼은 보인 차만
 EGO_LEN_M, CAR_LEN_M = 5.0, 12.0   # 내 차 길이, 상대 차 길이(화물차일 수 있어 넉넉히)
 GAP_MIN_M, GAP_S = 15.0, 1.0       # 내 차 뒤로 남길 간격: 둘 중 큰 값(12-25 진욱님 "충분히 벌리고 들어가")
@@ -25,11 +25,19 @@ class PassedCar:
   def __init__(self):
     self.tracks = []       # 보이는 차: {d, va(절대 속도), seen, miss}
     self.ghosts = []       # 사라진 차: {d, va, age}
+    self.lost = False      # 막 안 보이기 시작한 차가 있음
 
   @property
   def d(self):
     """기억 중인 차 가운데 가장 앞에 있는 것의 거리(없으면 None). 기록·시험용."""
     return max((g["d"] for g in self.ghosts), default=None)
+
+  def near(self, v_ego):
+    """아직 내 차 바로 옆·뒤에 있는가(내 차 5m + 상대 12m + 0.3초 거리, 최소 5m).
+    K9(12-25 로그 00000206 542초): 1분 넘게 1차로로 달린 뒤 진욱님이 직접 오른쪽 깜빡이를 켜고 밀었는데 1초 거리를 기다리느라 5초 내내 막힘.
+    직접 보고 켠 깜빡이에는 이 짧은 거리만 씀(차가 스스로 옮길 때는 그대로 1초 거리)."""
+    need = EGO_LEN_M + CAR_LEN_M + max(5.0, 0.3 * max(0.0, v_ego))
+    return any(g["d"] >= -need for g in self.ghosts) or self.lost
 
   def need_m(self, v_ego):
     return EGO_LEN_M + CAR_LEN_M + max(GAP_MIN_M, GAP_S * max(0.0, v_ego))
@@ -86,4 +94,5 @@ class PassedCar:
     self.ghosts = out
     # 막 안 보이기 시작한 차(사라졌는지 아직 모름)도 그동안은 막음
     lost = any(not t["hit"] and t["d"] < NEAR_M and t["seen"] >= SEEN_S and t["va"] - v_ego <= 1.0 for t in self.tracks)
+    self.lost = lost
     return bool(out) or lost
