@@ -39,6 +39,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.k9_gap import target_gap_clear 
 from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state, exit_keep_block  # K9
 from openpilot.selfdrive.carrot.k9_noo import HAND_TOWARD_S as K9_NOO_HAND_TOWARD_S, HAND_TOWARD_MAX_ANGLE as K9_NOO_HAND_MAX_ANGLE, FAR_DIST_M as K9_NOO_FAR_DIST_M  # K9(12-21)
 from openpilot.selfdrive.carrot.k9_noo import BEYOND_EDGE_M as K9_NOO_BEYOND_EDGE_M, BEYOND_EDGE_S as K9_NOO_BEYOND_EDGE_S, HAND_REARM_S as K9_NOO_HAND_REARM_S  # K9(12-21)
+from openpilot.selfdrive.carrot.k9_noo import CamLane, lane_hold, route_lanes  # K9(12-25) 카메라로 센 차로 + 티맵 차로 그림
 from openpilot.selfdrive.carrot.k9_noo_moves import NooMoves  # K9(12-20) 분기 쪽 차로 옮긴 곳 기억
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
@@ -314,6 +315,7 @@ class DesireHelper:
     self.k9NooNavi = 0
     self.k9OvertakeBusBlock = 0
     self._k9_navi_ok_t = 0.0      # K9(12-21 교차검증): 티맵 차로 번호가 카메라와 맞은 시간
+    self.k9_cam_lane = CamLane()
     self.k9_navi_trusted = None   # 카메라와 1초 넘게 맞을 때만 티맵 차로 안내를 씀
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
     self.k9ExitEarly = 1        # 0 끔, 1 켬
@@ -991,6 +993,7 @@ class DesireHelper:
     # K9: 고속도로 느린 앞차 추월·서 있는 차 회피 판단. 차가 직접 차선을 바꾸지 않고 알림만 띄운다.
     # 운전자가 레버로 방향지시등을 켜면 기존 차선 변경 기능이 실행한다(K9는 방향지시등 자동 점등 불가).
     self.k9_navi_trusted = self._k9_navi_trust()
+    self._k9_count_lane(modeldata)
     self._k9_lever_wait = False
     self._k9_lead_avoid(carstate, carrotMan, radarState, lateral_active, stalk_press)
     self._k9_merge_lamp = bool((self._k9_merge_lamp or self.k9_merge.state) and (carstate.leftBlinker or carstate.rightBlinker))
@@ -1728,6 +1731,13 @@ class DesireHelper:
     self._k9_navi_ok_t = self._k9_navi_ok_t + DT_MDL if ok else 0.0
     return lane if self._k9_navi_ok_t >= 1.0 else None
 
+  def _k9_count_lane(self, modeldata):
+    try:
+      self.k9_cam_lane.update(DT_MDL, -float(modeldata.roadEdges[0].y[0]), float(modeldata.roadEdgeStds[0]),
+                              self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing))
+    except Exception:
+      self.k9_cam_lane = CamLane()
+
   def _k9_exit_keep(self, carrotMan, move_left):
     """K9(12-21 진욱님) NOO 켜짐(모드 2 이상)·분기 5km 안·분기 쪽 맨 끝 차로면 반대쪽 '느린 앞차 추월'을 막는다."""
     try:
@@ -1736,6 +1746,13 @@ class DesireHelper:
       atc_type = str(getattr(carrotMan, "atcType", ""))
       fork_left = "left" in atc_type
       side = self.left if fork_left else self.right
+      # K9(12-25): 가운데 경로 차로에 있어도, 경로로 갈 수 없는 옆 차로로는 추월하지 않음
+      dist = float(getattr(carrotMan, "xDistToTurn", 0) or 0)
+      if self.k9NooNavi > 0 and "fork" in atc_type and not atc_type.endswith(" canceled") and 0 < dist <= 5000:
+        cur = self.k9_cam_lane.lane
+        oks, _, _ = route_lanes(self.k9_navi_lane, dist)
+        if cur in oks and (cur - 1 if move_left else cur + 1) not in oks:
+          return True
       return exit_keep_block(atc_type, float(getattr(carrotMan, "xDistToTurn", 0) or 0),
                              DesireHelper._is_last_lane(side), move_left)
     except Exception:
@@ -2143,7 +2160,8 @@ class DesireHelper:
                  bool(side.side_object_detected or oncoming), bool(target_front_clear(radarState, left=left)),
                  hand_block, hand_toward=self._k9_noo_hand_t >= K9_NOO_HAND_TOWARD_S,
                  traffic=traffic, learned_here=learned_here, beyond=beyond,
-                 navi=navi_exit_state(getattr(self, "k9_navi_trusted", None), left, dist) if self.k9NooNavi > 0 else "")
+                 navi=navi_exit_state(getattr(self, "k9_navi_trusted", None), left, dist) if self.k9NooNavi > 0 else "",
+                 hold=lane_hold(self.k9_navi_lane, self.k9_cam_lane.lane, left, dist) if self.k9NooNavi > 0 and "fork" in atc_type else "")
       # K9(12-23) 틈 만들기(carrot_serv)용 표시. 마주 오는 차로는 '옆 차'와 구분하고, 차선변경 대기 중이면 왜 기다리는지 붙임
       if oncoming:
         for why in (":SIDE", ":BSD", ":FRONT"):

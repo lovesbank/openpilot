@@ -46,6 +46,7 @@ def side_traffic(objects, left, y_range=TRAFFIC_Y):
 
 
 NAVI_BUS = 0x40        # 티맵 차로 표시 중 버스전용차로로 추정하는 값(desire_helper.K9_NAVI_BUS와 같음)
+NAVI_REC = 0x80        # 티맵 추천 차로(desire_helper.K9_NAVI_REC와 같음)
 NAVI_IN_HOLD_S = 2.0   # 티맵이 '지금 경로 차로'라고 2초 넘게 말해야 멈춤(차로 번호가 가끔 틀림)
 
 
@@ -85,6 +86,80 @@ def navi_exit_state(lane, left, dist):
     return ""
 
 
+# K9(12-25 진욱님): 지금 몇 차로인지는 카메라가 본 왼쪽 도로 끝까지 거리로 셈. 티맵 '지금 차로'는 로그에서 자주 틀리거나 8초쯤 늦음.
+# 로그 00000206: 1차로 2.0~3.7m, 2차로 5.1~6.9m, 3차로 7.4~8.6m. 표준편차가 크면(왼쪽이 열리는 곳 등) 모름으로 봄
+CAM_LANE_BANDS = ((1.6, 4.2), (4.8, 6.9), (7.2, 10.0))
+CAM_LANE_STD = (0.8, 0.8, 1.0)   # 차로마다 허용하는 흔들림
+CAM_LANE_KEEP_S = 3.0        # 잠깐 못 세어도 차로를 옮기지 않았으면 이만큼은 그대로 봄
+CAM_LANE_HOLD_S = 1.0
+FORK_POINT_M = 150.0         # 티맵 차로 그림의 지점이 분기와 이만큼 안이면 분기 자체의 그림
+NEAR_FORK_M = 1000.0         # 분기가 이보다 가까운데 분기 그림도 추천 차로도 없으면 가운데에서 멈추지 않음(출구를 놓치지 않게)
+
+
+class CamLane:
+  """왼쪽부터 센 지금 차로(1~3). 모르면 0. 1초 이어져야 인정하고, 못 세면 3초까지 유지. 차로를 옮기는 중이면 지움."""
+
+  def __init__(self):
+    self.lane = self._cand = 0
+    self._t = self._keep = 0.0
+
+  def update(self, dt, left_edge_m, std, moving=False):
+    if moving:
+      self.__init__()
+      return 0
+    cand = next((i for i, (a, b) in enumerate(CAM_LANE_BANDS, 1) if a <= left_edge_m <= b and 0.0 <= std <= CAM_LANE_STD[i - 1]), 0)
+    self._t = self._t + dt if cand and cand == self._cand else 0.0
+    self._cand = cand
+    if cand and self._t >= CAM_LANE_HOLD_S:
+      self.lane, self._keep = cand, CAM_LANE_KEEP_S
+    else:
+      self._keep = max(0.0, self._keep - dt)
+      if self._keep <= 0.0:
+        self.lane = 0
+    return self.lane
+
+
+def route_lanes(lane, dist):
+  """티맵 차로 그림에서 경로로 갈 수 있는 차로 번호(왼쪽부터 1). 추천 표시(0x80)가 있으면 추천 차로만.
+  반환 (차로 목록, 전체 차로 수, 분기를 알려 주는 그림인지). 쓸 수 없으면 ([], 0, False)"""
+  try:
+    if lane is None or not bool(lane.visible):
+      return [], 0, False
+    n, at = int(lane.count), float(lane.distanceM)
+    avail, turn, etc = ([int(v) for v in q] for q in (lane.available, lane.turnInfo, lane.etcInfo))
+    if not 1 <= n <= 16 or len(avail) < n or not 0 <= at <= dist + 100:
+      return [], 0, False
+    turn += [0] * n
+    etc += [0] * n
+    oks = [i for i in range(1, n + 1) if 0 < avail[i - 1] <= 0x3f and not avail[i - 1] & ~turn[i - 1] and not etc[i - 1] & NAVI_BUS]
+    rec = [i for i in oks if etc[i - 1] & NAVI_REC]
+    return rec or oks, n, bool(rec) or abs(at - dist) <= FORK_POINT_M
+  except Exception:
+    return [], 0, False
+
+
+def lane_hold(lane, cur, left, dist):
+  """분기 쪽으로 미리 옮기는 것을 멈출 이유. cur: 카메라로 센 지금 차로(0 = 모름).
+  'KEEP' 옆 차로는 경로로 갈 수 없는 차로(먼저 빠지는 출구 등)인데 지금 차로는 갈 수 있음, 또는 갈 수 있는 차로가 반대쪽에만 있음
+  'MID'  갈 수 있는 차로가 여럿이고 이미 그 가운데까지 왔음(맨 끝 차로로 몰지 않음)
+  ''     막지 않음(그림이나 차로 번호를 모를 때 포함)"""
+  oks, n, fork = route_lanes(lane, dist)
+  if not oks or not 1 <= cur <= n:
+    return ""
+  tgt = cur - 1 if left else cur + 1
+  if cur not in oks:
+    return "" if any(i < cur if left else i > cur for i in oks) else "KEEP"
+  if tgt not in oks:
+    return "KEEP"
+  if fork or dist > NEAR_FORK_M:
+    mid = oks[len(oks) // 2] if left else oks[(len(oks) - 1) // 2]
+    if mid == 1 and 2 in oks:
+      mid = 2                 # 1차로에 머물지 않음(진욱님)
+    if (cur <= mid) if left else (cur >= mid):
+      return "MID"
+  return ""
+
+
 class NooObserver:
   def __init__(self):
     self.ok_t = 0.0
@@ -102,7 +177,7 @@ class NooObserver:
 
   def update(self, dt, atc_type, dist, highway, lateral_active, lane_change_running, earlier_exit,
              is_last_lane, line_raw, lane_seen_frames, side_available, bsd, bsd_hold, side_object, front_clear, hand,
-             traffic=False, learned_here=0.0, navi="", hand_toward=False, beyond=False):
+             traffic=False, learned_here=0.0, navi="", hand_toward=False, beyond=False, hold=""):
     """돌려주는 값: 기록 문자열("" = 해당 없음). 형식 K9NOO:<L|R>:<남은거리>:<GO|OK|사유>"""
     self.log = ""
     self.start = False
@@ -133,6 +208,8 @@ class NooObserver:
     self.side = side
     if is_last_lane:
       reason = "LAST"       # 이미 그쪽 끝 차로: 옮길 필요 없음
+    elif hold:
+      reason = "T" + hold   # K9(12-25) 카메라로 센 차로 + 티맵 그림: 지금 차로를 지킴(TKEEP) / 가운데 차로라 멈춤(TMID)
     elif self.navi_in_t >= NAVI_IN_HOLD_S:
       reason = "TIN"        # 티맵: 지금 차로가 이미 출구(경로) 차로
     elif navi in ("AWAY", "EDGE"):
