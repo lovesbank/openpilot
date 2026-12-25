@@ -166,21 +166,21 @@ def test_helper_blinker_to_request():
   assert dh._k9_lever_wait
   rs.leadOne.vLead = 99 * KPH
   dh._k9_lead_avoid(cs, cm, rs, True, 0)
-  assert not dh._k9_lever_wait
+  assert dh._k9_lever_wait                                  # 12-25: 고속도로에서는 앞차가 느리지 않아도 왼쪽 깜빡이 = 왼쪽으로
   rs.leadOne.vLead, cs.leftBlinker, cs.leftBlindspot = 88 * KPH, False, False
   dh.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=4))
   assert go(int(9.0 / DT_MDL))[0] is None
   cs.leftBlinker, dh.lane_change_state = True, log.LaneChangeState.preLaneChange
   r, t = go(int(5.0 / DT_MDL))
   assert r == 'laneLeft' and 0.8 <= t <= 1.3
-  # 느린 앞차가 사라지면 켜 둔 깜빡이로 옮기지 않음(알림도 거둠)
+  # 12-25: 느린 앞차가 사라져도 고속도로에서는 켜 둔 깜빡이로 옮김(옆이 비면). 지나갈 차가 없으니 복귀 추적은 없음
   dh.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=4))
   cs.leftBlinker, dh.lane_change_state = False, log.LaneChangeState.off
   assert go(int(9.0 / DT_MDL))[0] is None
   cs.leftBlinker, cs.leftBlindspot, dh.lane_change_state = True, True, log.LaneChangeState.preLaneChange
   assert go(int(2.0 / DT_MDL))[0] is None
   rs.leadOne.status, cs.leftBlindspot = False, False
-  assert go(int(10.0 / DT_MDL))[0] is None and dh._k9_prompt_frames == 0
+  assert go(int(10.0 / DT_MDL))[0] == 'laneLeft' and dh.k9_lead_avoid.ret['plain']
   # 켜 두고 기다리다가 12초 뒤 옆이 비면 그때 옮김
   dh.k9_lead_avoid = LeadAvoidJudge(AvoidConfig(mode=4))
   rs.leadOne.status, cs.leftBlinker, dh.lane_change_state = True, False, log.LaneChangeState.off
@@ -312,3 +312,113 @@ def test_return_three_seconds_after_solid_line_ends():
   assert run(j, base(**{**FAST, 'tunnel': True}), 10.0) is None               # 터널에서는 쉼
   j = passed()
   assert run(j, base(**{**FAST, 'right_ok': False}), 10.0) is None            # 옆에 차가 있으면 안 돌아옴
+
+
+def test_passing_lane_timer():
+  """12-25: 1차로에 1분 넘게 머물고 앞과 오른쪽이 비면 한 번 요청. 조건이 안 맞으면 기다림."""
+  from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import PassLaneTimer
+  cfg = AvoidConfig(mode=4)
+  free = dict(lead_status=False, right_lead_status=False)
+
+  def go(sec, lane1=True, right_ok=True, busy=False, limit=60.0, t=None, **kw):
+    t = t or PassLaneTimer()
+    n = sum(t.update(DT_MDL, limit, lane1, base(**{**free, **kw}), right_ok, busy, cfg) for _ in range(int(sec / DT_MDL)))
+    return n, t
+  assert go(59.0)[0] == 0 and go(61.0)[0] == 1 and go(61.0, limit=0.0)[0] == 0
+  assert go(95.0)[0] == 2                                                   # 안 옮겨졌으면 30초 뒤 다시
+  for bad in (dict(lane1=False), dict(right_ok=False), dict(busy=True), dict(lead_status=True, lead_drel=80.0), dict(tunnel=True),
+              dict(right_lead_status=True, right_lead_drel=60.0), dict(driver_override=True), dict(blinker=True), dict(v_turn=10.0),
+              dict(road_limit_kph=60), dict(v_ego=50 * KPH), dict(lane_change_idle=False)):
+    assert go(120.0, **bad)[0] == 0, bad
+  n, t = go(50.0)
+  go(4.0, lane1=False, t=t)                                                 # 차로를 잠깐 못 세도 이어서 셈
+  assert go(9.0, t=t)[0] == 0 and go(2.0, t=t)[0] == 1
+  n, t = go(50.0)
+  go(6.0, lane1=False, t=t)                                                 # 5초 넘게 1차로가 아니면 처음부터
+  assert go(30.0, t=t)[0] == 0
+  n, t = go(50.0)
+  go(0.1, lane_change_moving=True, t=t)
+  assert go(30.0, t=t)[0] == 0
+  n, t = go(120.0, right_ok=False)                                          # 오른쪽이 비는 순간 바로
+  assert n == 0 and go(0.1, t=t)[0] == 1
+
+
+def test_passing_lane_return_goes_through_normal_return_path():
+  dh, cs, cm, rs = _ov(autobl=0, prompt="")
+  dh.k9OvertakeLever, dh.k9OvertakeColor, dh._k9_prompt_frames, dh.k9PassLaneMin = 1, 0, 0, 1
+  cs.vEgo, cs.vCruise, cs.steeringTorque, cs.brakePressed = 100 * KPH, 100.0, 0.0, False
+  cm.vTurnSpeed = 0
+  for s in (dh.left, dh.right):
+    s.lane_change_available_geom, s.lane_line_info_mod = True, 0
+  dh.left.lane_exist_count.counter, dh.left.lane_change_available_geom, dh.left.dist_to_edge = 0, False, 2.5   # 왼쪽은 끝
+  dh.right.dist_to_edge = 6.0
+  dh.k9_cam_lane.lane = 1
+  moved = None
+  for i in range(int(70.0 / DT_MDL)):
+    dh._k9_lead_avoid(cs, cm, rs, True, 0)
+    assert "ERR" not in dh.k9AvoidLog, dh.k9AvoidLog
+    moved = moved or dh._k9_avoid_auto(cs, cm, rs, True)
+    if moved:
+      break
+    assert i * DT_MDL < 62.5
+  assert moved == 'laneRight' and 60.0 <= i * DT_MDL
+  # 교차검증: 알림이 뜬 뒤 핸들을 대면 취소되고, 놓아도 30초 안에는 다시 하지 않음
+  dh, cs, cm, rs = _ov(autobl=0, prompt="")
+  dh.k9OvertakeLever, dh.k9OvertakeColor, dh._k9_prompt_frames, dh.k9PassLaneMin = 1, 0, 0, 1
+  cs.vEgo, cs.vCruise, cs.steeringTorque, cs.brakePressed = 100 * KPH, 100.0, 0.0, False
+  cm.vTurnSpeed = 0
+  for s in (dh.left, dh.right):
+    s.lane_change_available_geom, s.lane_line_info_mod = True, 0
+  dh.left.lane_exist_count.counter, dh.left.lane_change_available_geom, dh.left.dist_to_edge = 0, False, 2.5
+  dh.right.dist_to_edge, dh.k9_cam_lane.lane = 6.0, 1
+  got, held = [], None
+  for i in range(int(100.0 / DT_MDL)):
+    dh._k9_lead_avoid(cs, cm, rs, True, 0)
+    if held is None and dh._k9_kr_frames > 0:
+      held = i
+    cs.steeringPressed = held is not None and i - held < int(3.0 / DT_MDL)
+    r = dh._k9_avoid_auto(cs, cm, rs, True)
+    if r:
+      got.append((i - held) * DT_MDL)
+      break
+  assert held is not None and got and got[0] >= 30.0, got
+  dh = DesireHelper()
+  assert dh.k9PassLaneMin == 0                                              # 기본은 꺼짐(설정 묶음이 1로 켬)
+
+
+def test_highway_blinker_always_moves_left():
+  """12-25: 고속도로에서는 느린 앞차가 없어도 왼쪽 깜빡이면 왼쪽으로. 지나갈 차가 없으니 복귀 추적은 하지 않음."""
+  for kw in (dict(lead_status=False), dict(lead_vlead=108 * KPH), dict(lead_drel=190.0)):
+    j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True))
+    assert not any(j.update(base(**LIT, **kw)) for _ in range(40)), kw          # 예전 방식(설정 없음): 그냥 켠 깜빡이
+    j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, lever_always=True))
+    out = [j.update(base(**kw)) for _ in range(200)] + [j.update(base(**LIT, **kw))]
+    assert out[-1] == 'laneLeft' and not any(out[:-1]) and j.ret['plain'], kw
+    j.update(base(**LIT, **kw, lane_change_idle=False, lane_change_moving=True))
+    j.update(base(**LIT, **kw, lane_change_done=True, lane_change_dir='laneLeft'))
+    assert j.ret is None
+    assert not any(j.update(base(**kw)) for _ in range(int(120 / DT_MDL)))      # 돌아오지 않음(1차로 1분 규칙이 따로 맡음)
+  for bad in (dict(tunnel=True), dict(road_limit_kph=60), dict(left_ok=False), dict(v_turn=10.0), dict(left_dashed=False)):
+    j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, lever_always=True))
+    assert not any(j.update(base(**{**LIT, 'lead_status': False, **bad})) for _ in range(300)), bad
+  j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, lever_always=True))         # 느린 앞차가 있으면 전과 같이 추월(복귀 추적)
+  [j.update(base()) for _ in range(200)]
+  assert j.update(base(**LIT)) == 'laneLeft' and not j.ret['plain']
+
+
+def test_stay_in_middle_lane_after_overtake():
+  """12-25: 3차로 → 2차로로 추월했으면 2차로로 계속. 맨 왼쪽 차로면 전과 같이 복귀."""
+  def passed(stay, pass_lane):
+    j = LeadAvoidJudge(AvoidConfig(mode=4, lever=True, stay_mid=stay))
+    [j.update(base()) for _ in range(200)]
+    assert j.update(base(**LIT)) == 'laneLeft'
+    j.update(base(**LIT, lane_change_idle=False, lane_change_moving=True))
+    j.update(base(lane_change_done=True, lane_change_dir='laneLeft', pass_lane=pass_lane))
+    out = [j.update(base(lead_status=False, v_ego=110 * KPH, pass_lane=pass_lane)) for _ in range(int(40 / DT_MDL))]
+    return out, j
+  out, j = passed(True, True)
+  assert 'laneRight' in out
+  out, j = passed(False, False)
+  assert 'laneRight' in out
+  out, j = passed(True, False)
+  assert not any(out) and j.ret is None

@@ -1205,7 +1205,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
   EventName.k9ReturnRight: {
     ET.WARNING: Alert(
-      "오른쪽으로 복귀할까요?", "오른쪽 방향지시등을 켜면 원래 차선으로 돌아갑니다",
+      "오른쪽 차로로 돌아갑니다", "안전하면 스스로 옮깁니다 · 핸들을 반대로 밀면 취소",
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },

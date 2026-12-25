@@ -39,6 +39,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.k9_gap import target_gap_clear 
 from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_exit_state, exit_keep_block  # K9
 from openpilot.selfdrive.carrot.k9_noo import HAND_TOWARD_S as K9_NOO_HAND_TOWARD_S, HAND_TOWARD_MAX_ANGLE as K9_NOO_HAND_MAX_ANGLE, FAR_DIST_M as K9_NOO_FAR_DIST_M  # K9(12-21)
 from openpilot.selfdrive.carrot.k9_noo import BEYOND_EDGE_M as K9_NOO_BEYOND_EDGE_M, BEYOND_EDGE_S as K9_NOO_BEYOND_EDGE_S, HAND_REARM_S as K9_NOO_HAND_REARM_S  # K9(12-21)
+from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import PassLaneTimer
 from openpilot.selfdrive.carrot.k9_noo import CamLane, lane_hold, route_lanes  # K9(12-25) 카메라로 센 차로 + 티맵 차로 그림
 from openpilot.selfdrive.carrot.k9_noo_moves import NooMoves  # K9(12-20) 분기 쪽 차로 옮긴 곳 기억
 
@@ -321,6 +322,7 @@ class DesireHelper:
     self.k9OvertakeBusBlock = 0
     self._k9_navi_ok_t = 0.0      # K9(12-21 교차검증): 티맵 차로 번호가 카메라와 맞은 시간
     self.k9_cam_lane = CamLane()
+    self.k9_pass_lane, self.k9PassLaneMin, self._k9_kr_frames = PassLaneTimer(), 0, 0   # K9(12-25): 1차로에 오래 머물지 않기
     self.k9_navi_trusted = None   # 카메라와 1초 넘게 맞을 때만 티맵 차로 안내를 씀
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
     self.k9ExitEarly = 1        # 0 끔, 1 켬
@@ -475,6 +477,10 @@ class DesireHelper:
         self.k9OvertakeLever = 0
       if self.k9OvertakeLever > 0:
         self.k9AutoBlinker, self.k9BlinkerNoChange = 0, 1
+      try:
+        self.k9PassLaneMin = min(10, max(0, self.params.get_int("K9PassLaneMin")))
+      except Exception:
+        self.k9PassLaneMin = 0
       # K9(12-24 진욱님): 깜빡이만으로 차로 바꾸기를 되살림(기본 0). 차가 깜빡이를 켜는 동안에는 연달아 옮길 수 있어 쓰지 않음
       try:
         self.k9BlinkerChange = self.params.get_int("K9BlinkerLaneChange") if self.k9AutoBlinker <= 0 else 0
@@ -1655,7 +1661,7 @@ class DesireHelper:
     try:
       ret = self.k9_lead_avoid.ret
       if (self.k9LeadAvoidMode >= 4 and getattr(self, "k9OvertakeAccel", 0) > 0 and ret is not None and
-          ret.get('dir') == 'laneLeft' and ret.get('phase') in ('going', 'passing') and
+          ret.get('dir') == 'laneLeft' and ret.get('phase') in ('going', 'passing') and not ret.get('plain') and
           (ret.get('phase') == 'passing' or self.lane_change_state != LaneChangeState.off)):
         k9_parts.append(f"K9OT:{int(getattr(self, '_k9_road_limit', 0))}:{int(self.k9OvertakeAccel)}")
     except Exception:
@@ -2545,7 +2551,9 @@ class DesireHelper:
 
   def _k9_drop_return_prompt(self):
     """K9(12-22): 복귀 추적이 끝났으면(직접 운전 등) 떠 있던 복귀·취소 알림도 거둠. 남겨 두면 1초 뒤 스스로 옮김."""
-    if self._k9_prompt_frames > 0 and self.k9_lead_avoid.ret is None and self.k9Prompt.startswith(("return:", "cancel:")):
+    self._k9_kr_frames = max(0, self._k9_kr_frames - 1) if self._k9_prompt_frames > 0 else 0
+    if self._k9_prompt_frames > 0 and self.k9_lead_avoid.ret is None and self.k9Prompt.startswith(("return:", "cancel:")) and \
+       self._k9_kr_frames <= 0:      # 1차로 비우기가 낸 복귀 요청은 추월 추적 없이도 유지
       self._k9_prompt_frames = 0
 
   def _k9_color_record(self, carstate, carrotMan, x, k9_road):
@@ -2579,6 +2587,32 @@ class DesireHelper:
     self.k9_color.update(DT_MDL, 0.0, 0, 0.0, False, False)
     if self._k9_color_judge.pending is not None or self._k9_color_judge.cooldown > 0 or self._k9_color_judge.ldash_t > 0:
       self._k9_color_judge = LeadAvoidJudge(AvoidConfig(mode=1))
+
+  def _k9_pass_lane_return(self, judge, x, carstate, carrotMan, r_ok, out):
+    """K9PassLaneMin(분, 0 끔): 1차로(추월 차로)에 그만큼 머물렀고 앞과 오른쪽 차로가 비었으면 기존 '복귀' 요청을 냄.
+    1차로 = 카메라로 센 차로가 1이고 왼쪽에 차로가 더 없음. 옮기기 전 확인(옆 차·사각지대·간격 1초)은 _k9_avoid_auto가 그대로 함."""
+    atc = str(getattr(carrotMan, "atcType", ""))
+    lane1 = self.k9_cam_lane.lane == 1 and self._is_last_lane(self.left)
+    busy = bool(judge.cfg.mode < 4 or out or judge.ret is not None or judge.pending is not None or self._k9_prompt_frames > 0 or
+                self.k9_merge.state or self._k9_ask or
+                ("left" in atc and 0 < float(getattr(carrotMan, "xDistToTurn", 0)) < 5000.0))   # 왼쪽 분기 5km 안이면 1차로에 둠(NOO와 같은 거리)
+    right_ok = bool(r_ok and judge.rdash_t >= judge.cfg.return_dashed_s and
+                    not (self.right.lane_exist_count.counter <= 0 and self.right.dist_to_edge < 3.2))   # 넓은 갓길은 차로가 아님
+    if self._k9_kr_frames > 0 and (carstate.steeringPressed or carstate.brakePressed):
+      # 교차검증(12-25): 핸들·브레이크를 대면 정말로 취소(놓자마자 다시 옮기지 않게). 30초 뒤 다시 살핌
+      self._k9_prompt_frames = self._k9_kr_frames = 0
+      self.k9_pass_lane.cool = self.k9_pass_lane.RETRY_S
+    # 교차검증(12-25): 티맵 차로 그림에서 지금 차로(1)는 경로인데 오른쪽 차로(2)가 경로가 아니면 옮기지 않음(먼저 빠지는 출구 등)
+    try:
+      oks, _, _ = route_lanes(getattr(self, "k9_navi_lane", None), max(0.0, float(getattr(carrotMan, "xDistToTurn", 0))))
+    except Exception:
+      oks = []
+    if oks and 1 in oks and 2 not in oks:
+      busy = True
+    if self.k9_pass_lane.update(x.dt, self.k9PassLaneMin * 60.0, lane1, x, right_ok, busy, judge.cfg):
+      self.k9Prompt, self._k9_prompt_frames, self._k9_avoid_wait = "return:laneRight", int(8.0 / DT_MDL), 0
+      self._k9_kr_frames = self._k9_prompt_frames
+      self.k9AvoidLog, self._k9_log_frames = f"K9KR:{int(self.k9_pass_lane.t)}s", int(2.0 / DT_MDL)
 
   def _k9_keep_asking(self, judge, x, carstate):
     """K9(12-25 진욱님 "깜빡이를 넣을 때까지 계속 그 메시지를 줘야"): 추월 안내가 8초 뜨고 32초 사라지던 것을, 느린 앞차가 있는 동안 계속 보여 줌.
@@ -2685,6 +2719,8 @@ class DesireHelper:
       self._k9_color_radar = radarState
       self._k9_color_record(carstate, carrotMan, x, k9_road)
       judge.cfg.lever = self.k9OvertakeLever > 0 and self.k9LeadAvoidMode >= 4
+      judge.cfg.lever_always, judge.cfg.stay_mid = judge.cfg.lever, self.k9LeadAvoidMode >= 4   # K9(12-25 진욱님)
+      x.pass_lane = bool(self._is_last_lane(self.left) or self.k9_cam_lane.lane == 1)
       if judge.cfg.lever:
         x.lever_left = bool(carstate.leftBlinker and not carstate.rightBlinker)
         if self.k9_merge.state:
@@ -2700,6 +2736,7 @@ class DesireHelper:
       self._k9_avoid_done = False
       self._k9_drop_return_prompt()
       self._k9_keep_asking(judge, x, carstate)
+      self._k9_pass_lane_return(judge, x, carstate, carrotMan, r_ok, out)
       if self._k9_ask and self._k9_exit_keep(carrotMan, True):
         self._k9_ask = False        # 출구 차로를 지키는 동안은 추월을 권하지 않음
     except Exception as e:
