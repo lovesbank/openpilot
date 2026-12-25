@@ -359,7 +359,8 @@ class DesireHelper:
     self.k9OvertakeFast = 0
     self._k9_model = None
     self.k9AutoBlinker = 0          # 1: 차가 스스로 옮기거나 돌 때 깜빡이 요청(K9BL 표시)
-    self.k9BlinkerChange = 0        # 1: 운전자가 깜빡이만 켜도 그쪽으로 차로를 바꿈(12-24 되살림, 기본 끔)
+    self.k9BlinkerChange = 0        # 1: 운전자가 깜빡이만 켜도 그쪽으로 차로를 바꿈(12-24 되살림, 기본 끔). 2: 추월을 하지 않는 도로에서만(12-25)
+    self._k9_road_ok = False        # 지금 도로가 자동 추월을 하는 도로인지(고속도로 등)
     self._k9_lever_wait = False     # 왼쪽 깜빡이가 '추월'로 쓰이는 중(느린 앞차가 있음)
     self._k9_merge_lamp = False     # 합류하려고 켠 깜빡이(꺼질 때까지)
     self.k9BlinkerNoChange = 0      # 1: 운전자 깜빡이만으로는 차로를 바꾸지 않음
@@ -1483,7 +1484,8 @@ class DesireHelper:
                 self._k9_bl_fsm_t = 0.0
               # K9(12-22): 운전자가 깜빡이만 켠 것으로는 옮기지 않음. 그쪽으로 핸들까지 밀면 옮김
               # K9BlinkerLaneChange 1이면 깜빡이만으로도 옮김. 추월을 기다리는 중이면 추월 쪽 확인(앞 간격 등)을, 합류 중이면 합류 쪽 확인을 따름
-              k9_lamp_ok = (self.k9BlinkerChange > 0 and not self.k9_merge.state and not self._k9_merge_lamp and not self._k9_lever_wait and
+              # K9(12-25 진욱님 "80 이하에서는 추월을 못 하니 자동으로 차선 변경"): 2면 추월을 하지 않는 도로(제한 80 미만, 80~99 일반도로)에서만
+              k9_lamp_ok = (self.k9BlinkerChange > 0 and not (self.k9BlinkerChange == 2 and self._k9_road_ok) and not self.k9_merge.state and not self._k9_merge_lamp and not self._k9_lever_wait and
                             not (self._k9_prompt_frames > 0 and str(self.k9Prompt).startswith("slow:")))
               if can_start and self.k9BlinkerNoChange > 0 and driver_enabled and not torque_applied and not k9_lamp_ok:
                 can_start = False
@@ -2697,6 +2699,7 @@ class DesireHelper:
       if tunnel and self._k9_prompt_frames > 0 and lc == LaneChangeState.off and str(self.k9Prompt).startswith(("slow:", "return:", "cancel:")):
         self._k9_prompt_frames = 0              # K9(12-23): 터널 안에서는 추월·복귀·취소를 쉼(정지 차량 회피는 그대로)
       k9_road = self._k9_overtake_road(carstate, carrotMan)   # K9(12-22): 80~99 도로는 고속도로·자동차전용도로일 때만
+      self._k9_road_ok = bool(k9_road)
       lead = radarState.leadOne
       self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
       x = AvoidInput(

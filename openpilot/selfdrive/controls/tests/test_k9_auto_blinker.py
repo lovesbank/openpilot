@@ -379,6 +379,12 @@ def test_blinker_lane_change_is_back_as_an_option():
   assert _fsm(1, "left", change=1, lane_change_available=False, lane_change_available_geom=False) == []
   assert _fsm(1, "left", change=1, need_torque=1) == []
 
+  def highway(h):                                                               # 12-25: 2면 추월을 하지 않는 도로에서만
+    h._k9_lead_avoid = lambda *a: setattr(h, "_k9_road_ok", True)
+  assert _fsm(1, "left", change=2) == old and _fsm(1, "right", change=2) == _fsm(0, "right")
+  assert _fsm(1, "left", change=2, hook=highway) == [] and _fsm(1, "right", change=2, hook=highway) == []
+  assert _fsm(1, "left", change=1, hook=highway) == old
+
   def waiting(h):                                                               # 추월을 기다리는 중: 추월 쪽 확인을 따름
     h._k9_lead_avoid = h._k9_avoid_auto = lambda *a: None
     h.k9Prompt, h._k9_prompt_frames = "slow:laneLeft", 50
@@ -403,7 +409,7 @@ def test_blinker_lane_change_param():
 
     def __getattr__(self, n):
       return lambda *a, **k: 0
-  for kw, want in ((dict(), 0), (dict(K9BlinkerLaneChange=1), 1), (dict(K9BlinkerLaneChange=1, K9OvertakeLever=1), 1),
+  for kw, want in ((dict(), 0), (dict(K9BlinkerLaneChange=2), 2), (dict(K9BlinkerLaneChange=1), 1), (dict(K9BlinkerLaneChange=1, K9OvertakeLever=1), 1),
                    (dict(K9BlinkerLaneChange=1, K9AutoBlinker=2, K9BlinkerParkOk=2), 0)):
     dh = DesireHelper()
     dh.params, dh.frame = P(**kw), 0
