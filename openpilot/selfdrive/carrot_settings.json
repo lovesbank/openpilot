@@ -558,6 +558,7 @@
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
                 "CarrotCruiseMode",
+                "K9SetMinusCoast",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -1406,6 +1407,24 @@
       "cdescr": "胡萝卜巡航启用时应用 Parallax\n0: 原有方式\n1: 仅加减速\n2: 加减速和转向\n选择 Springbock 后重启 comma 和 Jetson。首次准备需联网。预热或出错时使用原有方式。实验功能。",
       "min": 0,
       "max": 2,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "크루즈",
+      "name": "K9SetMinusCoast",
+      "title": "K9 SET- 로 당근크루즈 들어가기(0)",
+      "descr": "0: SET-는 설정 속도만 내림. 1: 원래 방식(조건이 맞으면 당근크루즈).",
+      "k9_value": 0,
+      "k9_detail": "■ 하는 일\n원래는 계기판 속도가 설정 속도와 같거나 높을 때 SET-를 누르면 '당근크루즈'(가속을 끊고 천천히 줄어드는 상태, 화면에 당근 표시)로 들어감. 0이면 그때도 설정 속도만 한 단계 내림.\n\n■ 고르는 값\n0: 설정 속도만 내림\n1: 원래 방식\n\n■ 이럴 때 바꾸기\nSET-로 흘러가기(당근크루즈)를 쓰고 싶으면 1.\n\n■ 주의\n당근크루즈에 들어갔을 때는 RES+ 를 한 번 누르면 풀림. 정지 중 SET-, LFA 버튼·패들로 들어가는 길은 그대로임.",
+      "egroup": "CRUISE",
+      "etitle": "K9SetMinusCoast(0)",
+      "edescr": "0: SET- only lowers the set speed. 1: stock behaviour (may enter Carrot Cruise coast mode).",
+      "cgroup": "巡航设置",
+      "ctitle": "K9SetMinusCoast(0)",
+      "cdescr": "0: SET- 只降低设定速度; 1: 原始方式",
+      "min": 0,
+      "max": 1,
       "default": 0,
       "unit": 1
     },
