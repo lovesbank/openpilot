@@ -19,6 +19,11 @@ GAP_MIN_M, GAP_S = 15.0, 1.0       # 내 차 뒤로 남길 간격: 둘 중 큰 �
 HOLD_MAX_S = 25.0      # 속도 차이가 거의 없어 셈이 안 끝나면 여기까지만(그 뒤는 사각지대 신호에 맡김)
 V_MIN_SEP = -0.5       # 멀어지는 속도를 이보다 느리게 셈하지 않음(m/s, 음수 = 뒤로 감). 내가 느려지면 그대로 앞으로 옴
 MAX_N = 8
+# 12-25 진욱님 복귀 규칙(차가 스스로 2차로로 돌아갈 때만): 사라진 차의 위치는 셈이라 시간이 갈수록 틀림.
+# 기록에서 잰 오차(99%)가 5초 5.6m, 10초 14m, 15초 22.6m → 1초마다 1.5m 더 띄움. 다가오는 중이면 5초치 더.
+# 이 거리를 넘기 전에는 시간이 지났다고 잊지 않음(전에는 25초 뒤 잊어 로그 00000206 1388초에 다가오는 차 앞으로 복귀)
+RET_ERR_MPS, RET_CLOSING_S = 1.5, 5.0
+PAST_MAX, PAST_FAR_M, PAST_MAX_S = 30, 300.0, 240.0
 
 
 class PassedCar:
@@ -26,6 +31,19 @@ class PassedCar:
     self.tracks = []       # 보이는 차: {d, va(절대 속도), seen, miss}
     self.ghosts = []       # 사라진 차: {d, va, age}
     self.lost = False      # 막 안 보이기 시작한 차가 있음
+    self.past = []         # 복귀 판단용: 사라진 차 전부 {d, va, age, ok(충분히 벌어진 적 있음)}
+
+  def forget_past(self):
+    """차로가 바뀌어 '오른쪽 차로'가 달라졌을 때 복귀 판단용 기억만 비움."""
+    self.past = []
+
+  def return_block(self, v_ego):
+    """차가 스스로 이쪽으로 돌아가면 안 되는가(위 RET_ 기준)."""
+    if not (v_ego == v_ego and abs(v_ego) < 100.0):
+      return True
+    base = self.need_m(v_ego)
+    return self.lost or any(p["d"] > -(base + RET_ERR_MPS * p["age"] + RET_CLOSING_S * max(0.0, p["va"] - v_ego))
+                            for p in self.past)
 
   @property
   def d(self):
@@ -67,11 +85,13 @@ class PassedCar:
       else:
         # 교차검증(12-25): 기억하던 차가 다시 보이면 '본 적 있는 차'로 되살림(잠깐 다시 보였다 사라져도 계속 기억)
         back = [g for g in self.ghosts if abs(g["d"] - d) < MATCH_M]
+        again = any(abs(p["d"] - d) < MATCH_M for p in self.past)   # 교차검증(12-25): 복귀용으로만 기억하던 차도 '본 적 있는 차'로 되살림
+        self.past = [p for p in self.past if abs(p["d"] - d) >= MATCH_M]
         if back:
           self.ghosts = [g for g in self.ghosts if g not in back]
           self.tracks.append({"d": d, "va": min(va, max(g["va"] for g in back)), "seen": SEEN_S, "miss": 0.0, "hit": True})
         elif len(self.tracks) < MAX_N:
-          self.tracks.append({"d": d, "va": va, "seen": 0.0, "miss": 0.0, "hit": True})
+          self.tracks.append({"d": d, "va": va, "seen": SEEN_S if again else 0.0, "miss": 0.0, "hit": True})
     keep = []
     for t in self.tracks:
       if t["hit"]:
@@ -83,7 +103,13 @@ class PassedCar:
       elif t["d"] < NEAR_M and t["seen"] >= SEEN_S and t["va"] - v_ego <= 1.0 and len(self.ghosts) < MAX_N:
         # 가까이에서 사라졌고 나보다 빠르지 않은 차: 옆이나 뒤에 있음
         self.ghosts.append({"d": t["d"], "va": t["va"], "age": t["miss"]})
+        self.past.append({"d": t["d"], "va": t["va"], "age": 0.0})
     self.tracks = keep
+    for p in self.past:
+      p["age"] += dt
+      p["d"] += (p["va"] - v_ego) * dt
+    self.past = sorted((p for p in self.past if -PAST_FAR_M < p["d"] < TRACK_M and p["age"] < PAST_MAX_S),
+                       key=lambda p: -p["d"])[:PAST_MAX]
     need, out = self.need_m(v_ego), []
     for g in self.ghosts:
       g["age"] += dt

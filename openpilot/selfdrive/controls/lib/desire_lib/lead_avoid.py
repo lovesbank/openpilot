@@ -96,6 +96,8 @@ class AvoidInput:
   right_lead_vlead: float = 0.0
   ret_slow_drel: float = 0.0       # K9(12-25): 돌아갈 쪽·앞쪽에서 가장 가까운 '나보다 느린 차'(0 = 없음)
   ret_slow_vlead: float = 0.0
+  ret_stay: bool = False           # K9(12-25 진욱님 복귀 규칙): 2차로 앞차가 설정 속도보다 느림(또는 3초 확인 중) → 1차로로 계속
+  ret_rear: bool = False           # 앞지른 옆·뒤차가 아직 충분히 안 벌어짐 → 복귀 안 함(출구가 가까워도)
   lane_change_dir: str = ''        # 방금 끝난 차선 변경 방향('laneLeft'/'laneRight', 모르면 '')
   lane_change_moving: bool = False # 차가 실제로 옆으로 옮기는 중(대기 단계 제외)
   lane_change_cancelled: bool = False  # 끝났지만 선을 넘은 뒤 취소된 것(진욱님이 되돌렸을 수 있음)
@@ -246,6 +248,8 @@ class LeadAvoidJudge:
       self.ret['stall'] = self.ret.get('stall', 0.0) + x.dt if closing < c.stall_closing else 0.0
       # K9(12-22): 오른쪽 출구 2km 안이면 '계속 추월'하지 않음(새 추월을 막는 거리와 같음)
       exit_near = x.exit_right and x.dist_to_turn_m < c.turn_block_m
+      if back == 'laneRight':
+        back_ok = back_ok and not x.ret_rear
       if x.driver_override or self.ret['wait'] > 0 or x.tunnel or (c.lever and x.blinker):
         pass                   # 깜빡이로 추월하는 방식: 깜빡이가 꺼진 뒤에 돌아옴
       elif self.ret['stall'] >= c.stall_cancel_s and self.ret['gap'] > 0 and back_ok and x.lane_change_idle and self.pending is None:
@@ -255,7 +259,7 @@ class LeadAvoidJudge:
         return self._emit(back)
       elif not exit_near and self.ret['gap'] < -c.return_pass_margin_m and back == 'laneRight' and \
            ((x.right_lead_status and 0 < x.right_lead_drel < c.return_look_m and x.right_lead_vlead < x.v_ego - c.return_slow_margin) or
-            slow_ahead(x, c)):
+            x.ret_stay):
         # K9(12-19 진욱님): 돌아갈 차로 앞에 느린 차가 또 있으면 그 차도 마저 추월(왼쪽 차로 유지)
         self.reason = 'keep_passing'
       elif c.stay_mid and back == 'laneRight' and self.ret['gap'] < -c.return_pass_margin_m and self.mid_t >= c.stay_mid_s - 1e-6:
