@@ -298,6 +298,7 @@ class DesireHelper:
     self.k9_turn_mem = None      # 처음 필요할 때 한 번만 읽음
     self._k9_turn_log = 0
     self.k9_turn_early = 0.0     # modeld가 저속 회전 조향 계산에 씀(초). 왼쪽 회전 -, 오른쪽 회전 +
+    self.k9_turn_gain = 1.0      # K9(12-25): modeld가 회전 중 조향 목표에 곱함(0.8~1.0, 줄이기만)
     self.k9TruckShift = self.k9RampMemMode = 0   # 화물차 옆 비켜 가기, 램프 가운데 잡기 기억(0 끔, 1 기록만, 2 적용)
     self.k9_truck = TruckShift()
     self._k9_keep_dk = 0.0
@@ -481,7 +482,9 @@ class DesireHelper:
       if self.k9OvertakeLever > 0:
         self.k9AutoBlinker, self.k9BlinkerNoChange = 0, 1
       try:
-        self.k9PassLaneMin = min(10, max(0, self.params.get_int("K9PassLaneMin")))
+        # K9(12-25 진욱님 "정속 주행 시간 되면 2차로로 빠지는 로직은 삭제해"): 설정 값과 상관없이 항상 끔.
+        # 추월 뒤 복귀는 '진짜 추월한 뒤(50m 앞섬) + 옆 차와 충분히 벌어진 뒤 + 돌아갈 차로 앞에 느린 차가 없을 때'만(판단기)
+        self.k9PassLaneMin = 0
       except Exception:
         self.k9PassLaneMin = 0
       # K9(12-24 진욱님): 깜빡이만으로 차로 바꾸기를 되살림(기본 0). 차가 깜빡이를 켜는 동안에는 연달아 옮길 수 있어 쓰지 않음
@@ -1789,6 +1792,7 @@ class DesireHelper:
   def _k9_turn_memory(self, carstate, carrotMan, lateral_active, modeldata=None):
     """K9(12-23 진욱님) 교차로 기억. 거든 회전을 배우고, 두 번 거든 교차로에서는 핸들을 조금 일찍 감게 한다(속도는 carrot_serv)."""
     self.k9_turn_early = 0.0
+    self.k9_turn_gain = 1.0
     if self.k9TurnMemMode <= 0:
       return
     try:
@@ -1811,12 +1815,21 @@ class DesireHelper:
         self._k9_turn_log = max(self._k9_turn_log, int(2.0 / DT_MDL)) if learned or self._k9_turn_log == 0 else self._k9_turn_log
         if self._k9_turn_log == 1:
           mem.state = ""
+      if self.k9TurnMemMode >= 2 and lateral_active:
+        self.k9_turn_gain = min(1.0, max(0.8, float(mem.gain)))
+        if self.k9_turn_gain < 1.0:
+          self._k9_turn_log = max(self._k9_turn_log, 2)
+          if not mem.state.startswith("LEARN"):
+            mem.state = f"WIDE:{int(round(self.k9_turn_gain * 100))}"
+      elif mem.state.startswith("WIDE"):
+        mem.state = ""
       if mem.early > 0.0 or mem.state == "CUT":
         self._k9_turn_log = max(self._k9_turn_log, 2)
         if self.k9TurnMemMode >= 2 and lateral_active and mem.early > 0.0:
           self.k9_turn_early = mem.early * (-1.0 if mem.early_side == "L" else 1.0)
     except Exception as e:
       self.k9_turn_early = 0.0
+      self.k9_turn_gain = 1.0
       self.k9AvoidLog, self._k9_log_frames = f"K9TM:ERR:{type(e).__name__}", int(2.0 / DT_MDL)
 
   def _k9_merge_update(self, carstate, carrotMan, radarState, modeldata, lateral_active):
