@@ -92,8 +92,13 @@ CAM_LANE_BANDS = ((1.6, 4.2), (4.8, 6.9), (7.2, 10.0))
 CAM_LANE_STD = (0.8, 0.8, 1.0)   # 차로마다 허용하는 흔들림
 CAM_LANE_KEEP_S = 3.0        # 잠깐 못 세어도 차로를 옮기지 않았으면 이만큼은 그대로 봄
 CAM_LANE_HOLD_S = 1.0
-FORK_POINT_M = 150.0         # 티맵 차로 그림의 지점이 분기와 이만큼 안이면 분기 자체의 그림
-NEAR_FORK_M = 1000.0         # 분기가 이보다 가까운데 분기 그림도 추천 차로도 없으면 가운데에서 멈추지 않음(출구를 놓치지 않게)
+FORK_POINT_M = 180.0         # 티맵 차로 그림의 지점이 분기와 이만큼 안이면 분기 자체의 그림(그림 거리는 3~4초마다만 바뀌어 로그에서 140m까지 어긋남. 12-25: 150 → 180)
+CAM_LANE_MEM_S = 30.0        # K9(12-25): 차로를 옮기지 않았으면 마지막으로 센 차로를 이만큼 기억(분기 차로 판단에만 씀)
+UNKNOWN_HOLD_M = 1500.0      # 지금 차로를 전혀 모르면 분기가 이보다 멀 때만 기다림(로그 00000206 1118초: 합류해 맨 오른쪽 차로면 여러 번 옮겨야 함)
+CAM_SURE_S = 15.0
+CAM_MEM_OUT_M, CAM_MEM_OUT_S = 0.9, 3.0   # 도로 끝이 기억한 차로 범위를 이만큼 벗어난 채 이어지면(길이 넓어짐·손으로 옮김) 기억을 버림
+STAY_SURE_M = 700.0          # 분기가 이보다 가까우면 차로 번호가 확실할 때만 '그대로 가기'(4차로를 3차로로 잘못 세어 출구를 놓치지 않게)
+OTHER_PIC_M = 1500.0         # 분기 그림이 아직 없으면 이보다 멀 때만 그대로 기다림(가까우면 미리 옮김. 출구를 놓치지 않게)
 
 
 class CamLane:
@@ -102,6 +107,17 @@ class CamLane:
   def __init__(self):
     self.lane = self._cand = 0
     self._t = self._keep = 0.0
+    self._mem, self._mem_t, self._out_t = 0, 0.0, 0.0
+
+  def known(self):
+    """지금 차로. 잠깐 못 세면 옮기지 않은 동안 마지막으로 센 값(30초까지). 로그 00000207 1676초: 2차로인데 왼쪽 도로 끝이 흔들려
+    1.6초 놓친 사이 '1·2차로 다 됨' 판단이 풀려 1차로로 옮겨 감."""
+    return self.lane or (self._mem if self._mem_t > 0.0 else 0)
+
+  def sure(self):
+    """분기 700m 안에서도 믿을 차로. 지금 세고 있거나, 1·2차로로 센 지 15초 안이고 도로 끝이 그 근처에 있으면 그 값(교차검증 12-25,
+    로그 00000207 1687초: 도로 끝이 6.6~7.6m로 2·3차로 사이라 16초 못 셈)."""
+    return self.lane or (self._mem if self._mem in (1, 2) and self._mem_t > CAM_LANE_MEM_S - CAM_SURE_S and self._out_t <= 0.0 else 0)
 
   def update(self, dt, left_edge_m, std, moving=False):
     if moving:
@@ -116,10 +132,17 @@ class CamLane:
       self._keep = max(0.0, self._keep - dt)
       if self._keep <= 0.0:
         self.lane = 0
+    if self.lane:
+      self._mem, self._mem_t, self._out_t = self.lane, CAM_LANE_MEM_S, 0.0
+    elif self._mem_t > 0.0:
+      a, b = CAM_LANE_BANDS[self._mem - 1]
+      # 교차검증(12-25, 로그 00000206 1118초): 1차로로 기억한 채 길이 넓어짐 → 도로 끝이 멀어지면 기억을 버림
+      self._out_t = 0.0 if a - CAM_MEM_OUT_M <= left_edge_m <= b + CAM_MEM_OUT_M else self._out_t + dt
+      self._mem_t = 0.0 if self._out_t >= CAM_MEM_OUT_S else max(0.0, self._mem_t - dt)
     return self.lane
 
 
-def route_lanes(lane, dist):
+def route_lanes(lane, dist, behind=100.0):
   """티맵 차로 그림에서 경로로 갈 수 있는 차로 번호(왼쪽부터 1). 추천 표시(0x80)가 있으면 추천 차로만.
   반환 (차로 목록, 전체 차로 수, 분기를 알려 주는 그림인지). 쓸 수 없으면 ([], 0, False)"""
   try:
@@ -127,7 +150,7 @@ def route_lanes(lane, dist):
       return [], 0, False
     n, at = int(lane.count), float(lane.distanceM)
     avail, turn, etc = ([int(v) for v in q] for q in (lane.available, lane.turnInfo, lane.etcInfo))
-    if not 1 <= n <= 16 or len(avail) < n or not 0 <= at <= dist + 100:
+    if not 1 <= n <= 16 or len(avail) < n or not 0 <= at <= dist + behind:
       return [], 0, False
     turn += [0] * n
     etc += [0] * n
@@ -138,25 +161,38 @@ def route_lanes(lane, dist):
     return [], 0, False
 
 
-def lane_hold(lane, cur, left, dist):
+def lane_sure(lane, live, oks):
+  """지금 차로가 갈 수 있는 차로라고 믿어도 되는가. 카메라가 지금 1·2차로로 세고 있거나, 티맵 '지금 차로'도 갈 수 있는 차로일 때.
+  3차로는 4차로와 헷갈릴 수 있고(도로 끝이 멀면 9~10m로만 나옴), 기억한 번호는 틀릴 수 있어 티맵도 맞아야 함."""
+  try:
+    return live in (1, 2) or int(lane.currentLane) in oks
+  except Exception:
+    return False
+
+
+def lane_hold(lane, cur, left, dist, live=None):
   """분기 쪽으로 미리 옮기는 것을 멈출 이유. cur: 카메라로 센 지금 차로(0 = 모름).
   'KEEP' 옆 차로는 경로로 갈 수 없는 차로(먼저 빠지는 출구 등)인데 지금 차로는 갈 수 있음, 또는 갈 수 있는 차로가 반대쪽에만 있음
-  'MID'  갈 수 있는 차로가 여럿이고 이미 그 가운데까지 왔음(맨 끝 차로로 몰지 않음)
+  'STAY' 지금 차로와 옆 차로가 모두 경로로 갈 수 있음 → 지금 차로 그대로. live: 카메라가 지금 세고 있는 차로(기억이면 0)
   ''     막지 않음(그림이나 차로 번호를 모를 때 포함)"""
-  oks, n, fork = route_lanes(lane, dist)
-  if not oks or not 1 <= cur <= n:
+  oks, n, fork = route_lanes(lane, dist, FORK_POINT_M)      # 그림 거리는 늦게 바뀌어 분기보다 뒤로 보일 수 있음(교차검증 12-25)
+  if not oks or cur > n:
     return ""
+  if cur < 1:
+    # K9(12-25): 갈 수 있는 차로가 여럿인데 지금 차로를 모르면 옮기지 않고 기다림(이미 갈 수 있는 차로에 있을 수 있음)
+    return "UNK" if len(oks) >= 2 and dist > UNKNOWN_HOLD_M else ""
   tgt = cur - 1 if left else cur + 1
   if cur not in oks:
     return "" if any(i < cur if left else i > cur for i in oks) else "KEEP"
   if tgt not in oks:
     return "KEEP"
-  if fork or dist > NEAR_FORK_M:
-    mid = oks[len(oks) // 2] if left else oks[(len(oks) - 1) // 2]
-    if mid == 1 and 2 in oks:
-      mid = 2                 # 1차로에 머물지 않음(진욱님)
-    if (cur <= mid) if left else (cur >= mid):
-      return "MID"
+  # K9(12-25 진욱님 "가는 차선으로 바꾸지 말고"): 가운데로 모는 규칙(MID)을 없앰. 지금 차로와 옆 차로가 모두 경로로 갈 수 있으면 그대로 감
+  own = abs(float(lane.distanceM) - dist) <= FORK_POINT_M     # 분기 자체의 그림
+  if not own and not fork:                                    # 분기 앞 다른 갈림길 그림: 분기에서 어느 차로인지는 아직 모름
+    edge = cur - 1 if left else n - cur                       # 분기 쪽 끝까지 남은 차로 수
+    return "STAY" if dist > OTHER_PIC_M and edge <= 2 else ""
+  if dist > STAY_SURE_M or (own and lane_sure(lane, cur if live is None else live, oks)):
+    return "STAY"
   return ""
 
 
