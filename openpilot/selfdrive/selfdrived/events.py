@@ -458,6 +458,29 @@ def car_parser_result(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMast
     Priority.LOW, VisualAlert.none, AudibleAlert.none, 1., creation_delay=1.)
 
 
+K9_WHY = {
+  "BSD": "{s} 뒤에 차 있음", "PASSED": "{s} 방금 지나간 차 확인 중", "CAR": "{s} 차가 가까움", "ONC": "왼쪽에 마주 오는 차",
+  "NOLANE": "{s} 차로가 안 보임", "SOLID": "실선이라 기다림", "YELLOW": "노란 선이라 안 옮김", "PUSH": "거울 보고 핸들을 밀면 옮김", "CHECK": "{s} 차로 확인 중"}
+
+
+def k9_lane_wait_alert(text, audible):
+  """K9(12-25 진욱님 1번) 깜빡이를 켰는데 안 옮기면 이유를 한 줄로 보여 준다. 이유가 없으면 예전 그대로."""
+  status = AlertStatus.userPrompt if audible != AudibleAlert.none else AlertStatus.normal
+
+  def alert(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
+    try:
+      log_txt = sm['modelV2'].meta.desireLog
+      if " |K9WHY:" in log_txt:
+        side, why = log_txt.split(" |K9WHY:", 1)[1].split(" |", 1)[0].split(":")
+        return Alert(K9_WHY[why].format(s="왼쪽" if side == "L" else "오른쪽"), "", status, AlertSize.small,
+                     Priority.LOW, VisualAlert.none, audible, .2)
+    except Exception:
+      pass
+    return Alert(text, "", status, AlertSize.none,
+                 Priority.LOW, VisualAlert.none, audible, .1)
+  return alert
+
+
 _k9_lever = [-10.0, False]
 _k9_left_car = [-10.0]   # 왼쪽에 차가 있던 마지막 시각
 
@@ -699,27 +722,15 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.preLaneChangeLeft: {
-    ET.WARNING: Alert(
-      "Steer Left to Start Lane Change Once Safe",
-      "",
-      AlertStatus.normal, AlertSize.none,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
+    ET.WARNING: k9_lane_wait_alert("Steer Left to Start Lane Change Once Safe", AudibleAlert.none),
   },
 
   EventName.preLaneChangeRight: {
-    ET.WARNING: Alert(
-      "Steer Right to Start Lane Change Once Safe",
-      "",
-      AlertStatus.normal, AlertSize.none,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
+    ET.WARNING: k9_lane_wait_alert("Steer Right to Start Lane Change Once Safe", AudibleAlert.none),
   },
 
   EventName.laneChangeBlocked: {
-    ET.WARNING: Alert(
-      "Car Detected in Blindspot",
-      "",
-      AlertStatus.userPrompt, AlertSize.none,
-      Priority.LOW, VisualAlert.none, AudibleAlert.bsdWarning, .1),
+    ET.WARNING: k9_lane_wait_alert("Car Detected in Blindspot", AudibleAlert.bsdWarning),
   },
 
   EventName.laneChange: {
