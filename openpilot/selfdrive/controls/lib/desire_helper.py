@@ -42,7 +42,7 @@ from openpilot.selfdrive.carrot.k9_noo import NooObserver, side_traffic, navi_ex
 from openpilot.selfdrive.carrot.k9_noo import HAND_TOWARD_S as K9_NOO_HAND_TOWARD_S, HAND_TOWARD_MAX_ANGLE as K9_NOO_HAND_MAX_ANGLE, FAR_DIST_M as K9_NOO_FAR_DIST_M  # K9(12-21)
 from openpilot.selfdrive.carrot.k9_noo import BEYOND_EDGE_M as K9_NOO_BEYOND_EDGE_M, BEYOND_EDGE_S as K9_NOO_BEYOND_EDGE_S, HAND_REARM_S as K9_NOO_HAND_REARM_S  # K9(12-21)
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import PassLaneTimer
-from openpilot.selfdrive.carrot.k9_noo import CamLane, lane_hold, route_lanes  # K9(12-25) 카메라로 센 차로 + 티맵 차로 그림
+from openpilot.selfdrive.carrot.k9_noo import CamLane, NewLane, PUSH_CAR_S as K9_PUSH_CAR_S, car_beside, lane_hold, route_lanes  # K9(12-25) 카메라로 센 차로 + 티맵 차로 그림
 from openpilot.selfdrive.carrot.k9_noo_moves import NooMoves  # K9(12-20) 분기 쪽 차로 옮긴 곳 기억
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
@@ -332,6 +332,7 @@ class DesireHelper:
     self.k9OvertakeBusBlock = 0
     self._k9_navi_ok_t = 0.0      # K9(12-21 교차검증): 티맵 차로 번호가 카메라와 맞은 시간
     self.k9_cam_lane = CamLane()
+    self.k9_new_right = NewLane()   # 오른쪽 차로가 막 열렸는지(12-25)
     self.k9_pass_lane, self.k9PassLaneMin, self._k9_kr_frames = PassLaneTimer(), 0, 0   # K9(12-25): 1차로에 오래 머물지 않기
     self.k9_navi_trusted = None   # 카메라와 1초 넘게 맞을 때만 티맵 차로 안내를 씀
     # K9 진출 차로 일찍 들어가기: 고속도로 분기에서 진출 차로가 열리기 시작하면(도로 끝이 넓어지면) 바로 차선변경 시작
@@ -1496,9 +1497,10 @@ class DesireHelper:
                 # 분기 그림에서 지금 차로와 그 옆 차로가 모두 분기로 가면 스스로 옮기지 않음(핸들로 밀거나 깜빡이를 켜면 됨)
                 if can_start and k9_fork_own:
                   try:
-                    if self._k9_lane_hold(target_left, max(0.0, float(carrotMan.xDistToTurn))) == "STAY":
+                    k9_hold = self._k9_lane_hold(target_left, max(0.0, float(carrotMan.xDistToTurn)))
+                    if k9_hold in ("STAY", "NEW"):
                       can_start = False
-                      self.k9AvoidLog, self._k9_log_frames = "K9FORK:STAY", int(1.0 / DT_MDL)
+                      self.k9AvoidLog, self._k9_log_frames = "K9FORK:" + k9_hold, int(1.0 / DT_MDL)
                   except Exception:
                     pass
                 # K9: 분기점까지 남은 시간이 너무 짧으면(기본 2초, 진욱님 차는 묶음 35로 4초) 차가 스스로 시작하지 않는다(무리한 진입 방지).
@@ -1529,7 +1531,7 @@ class DesireHelper:
                                not getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False))
                 if k9_safe and k9_fork_own:
                   try:   # K9(12-25 교차검증): 깜빡이를 켜고 기다리는 2초 사이에 '그대로 가기'가 되어도 옮기지 않음
-                    k9_safe = self._k9_lane_hold(target_left, max(0.0, float(k9_dist))) != "STAY"
+                    k9_safe = self._k9_lane_hold(target_left, max(0.0, float(k9_dist))) not in ("STAY", "NEW")
                   except Exception:
                     pass
                 k9_key = (blinker_state, self.atc_type)
@@ -1818,6 +1820,12 @@ class DesireHelper:
                               self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing))
     except Exception:
       self.k9_cam_lane = CamLane()
+    try:
+      self.k9_new_right.update(DT_MDL, float(modeldata.laneLines[2].y[0]), float(modeldata.roadEdges[1].y[0]), float(modeldata.laneLineProbs[2]),
+                               float(modeldata.roadEdgeStds[1]),
+                               self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing))
+    except Exception:
+      self.k9_new_right = NewLane()
 
   def _k9_left_fork(self, carrotMan, within=5000.0):
     """내 경로가 왼쪽 분기이고 그 안(m)인가. 진욱님(12-25): 오른쪽 분기는 자동, 왼쪽 분기는 깜빡이를 켰을 때만."""
@@ -1838,6 +1846,8 @@ class DesireHelper:
       gap = self.k9_navi_lane is None or not bool(getattr(self.k9_navi_lane, "visible", False))
       if h == "" and gap and s is not None and s[0] == cur and s[1] == left and 0.0 <= s[2] - dist < 120.0 and now - s[3] < 4.0:
         return "STAY"        # 4초 x 시속 108
+    if h == "" and not left and getattr(self, "_k9_learned_here", 0.0) <= 0 and self.k9_new_right.wait(dist, getattr(self, "_k9_v", 0.0)):
+      return "NEW"           # K9(12-25): 오른쪽 차로가 막 열림(합류 차로일 수 있고, 합류해 오는 차가 있을 수 있음) → 분기 350m(25초) 앞까지 지켜봄. 시속 70 아래만. 전에 옮긴 적 있는 곳이면 안 기다림
     return h
 
   def _k9_exit_keep(self, carrotMan, move_left):
@@ -2267,6 +2277,14 @@ class DesireHelper:
       other = abs(carstate.steeringAngleDeg) > 15.0 or lamp
       toward = bool(carstate.steeringPressed and not other and abs(carstate.steeringAngleDeg) < K9_NOO_HAND_MAX_ANGLE and
                     ((left and carstate.steeringTorque > 0) or (not left and carstate.steeringTorque < 0)))
+      # K9(12-25): 반대쪽 차가 바짝 붙어 지나간 지 4초 안이면 피하려고 민 힘 → 옮기라는 뜻으로 보지 않음(깜빡이는 그대로)
+      self._k9_v = float(carstate.vEgo)
+      try:
+        beside = car_beside(radarState.leadsRight if left else radarState.leadsLeft)
+      except Exception:
+        beside = False
+      self._k9_push_car_t = K9_PUSH_CAR_S if beside else max(0.0, getattr(self, "_k9_push_car_t", 0.0) - DT_MDL)
+      toward = toward and self._k9_push_car_t <= 0
       # 교차검증: 한 번 손 힘으로 시작했으면 손을 뗐다가 다시 밀어야 다음 차로(계속 밀고 있다고 연달아 옮기지 않음)
       self._k9_noo_free_t = (getattr(self, "_k9_noo_free_t", 0.0) + DT_MDL) if not carstate.steeringPressed else 0.0
       if self._k9_noo_free_t >= K9_NOO_HAND_REARM_S:
@@ -2285,6 +2303,10 @@ class DesireHelper:
       # 교차검증(12-22): 왼쪽이 마주 오는 차로면 요청해도 어차피 막히므로 시작하지 않음(헛알림·10초 쉼 방지). 왼쪽으로 밀면 그대로
       oncoming = left and self._k9_onc_t > 0 and not toward
       noo.notice_s = 1.0 if self.k9AutoBlinker > 0 else 0.0
+      self._k9_learned_here = float(learned_here or 0.0)
+      hold = self._k9_lane_hold(left, dist) if self.k9NooNavi > 0 and "fork" in atc_type else ""
+      if hold == "NEW" and (self._k9_noo_hand_t >= K9_NOO_HAND_TOWARD_S or bool(carstate.rightBlinker and not carstate.leftBlinker)):
+        hold = ""   # 교차검증: 막 열린 차로라도 진욱님이 그쪽으로 밀거나 오른쪽 깜빡이를 켜면 옮김
       noo.update(DT_MDL, atc_type, dist, highway, bool(lateral_active), running,
                  bool(earlier_exit), self._is_last_lane(side), int(side.lane_line_info_raw), int(side.lane_exist_count.counter),
                  bool(side.lane_available and side.lane_change_available), bsd, int(side.bsd_hold_counter),
@@ -2292,7 +2314,7 @@ class DesireHelper:
                  hand_block, hand_toward=self._k9_noo_hand_t >= K9_NOO_HAND_TOWARD_S,
                  traffic=traffic, learned_here=learned_here, beyond=beyond,
                  navi=navi_exit_state(getattr(self, "k9_navi_trusted", None), left, dist) if self.k9NooNavi > 0 else "",
-                 hold=self._k9_lane_hold(left, dist) if self.k9NooNavi > 0 and "fork" in atc_type else "")
+                 hold=hold)
       # K9(12-23) 틈 만들기(carrot_serv)용 표시. 마주 오는 차로는 '옆 차'와 구분하고, 차선변경 대기 중이면 왜 기다리는지 붙임
       if oncoming:
         for why in (":SIDE", ":BSD", ":FRONT"):

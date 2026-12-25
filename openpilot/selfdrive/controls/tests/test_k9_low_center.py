@@ -31,7 +31,7 @@ def test_pulls_toward_the_middle_and_is_small():
 
 def test_waits_and_stops():
   assert step(LowCenter(), 8, off=-0.4) == 0.0                                                      # 0.5초 이어져야
-  for kw in (dict(v=12.0), dict(v=0.1), dict(busy=True), dict(hand=True), dict(probs=(0.5, 0.9)), dict(w=4.5), dict(w=2.4),
+  for kw in (dict(v=12.0), dict(v=0.1), dict(busy=True), dict(hand=True), dict(probs=(0.5, 0.9)), dict(w=4.5), dict(w=2.3),
              dict(w_far=4.0), dict(off=-0.9), dict(road=0.01), dict(model_k=0.01), dict(off=float("nan")), dict(model_k=float("nan")),
              dict(side=[(5.0, 2.0, True)]), dict(path=[-0.6 * min(1.0, x / 15.0) for x in X]), dict(probs=(float("nan"), 0.9))):
     c = LowCenter()
@@ -72,3 +72,10 @@ def test_closed_loop_settles_without_swinging():
         ys.append(y)
       assert abs(ys[-1]) < 0.12 and max(ys) < 0.12, (v, gain, ys[-1], max(ys))
       assert math.isfinite(y)
+
+
+def test_narrow_lane_keeps_more_room_from_a_side_car():
+  near = [(5.0, 2.5, True)]
+  assert step(LowCenter(), 100, off=-0.3, w=2.6, side=near) == 0.0                # 좁은 차로: 2.7m 안이면 안 감
+  assert step(LowCenter(), 100, off=-0.3, w=3.4, side=near) > 0.0                 # 보통 차로: 예전 그대로
+  assert step(LowCenter(), 100, off=-0.3, w=2.6) > 0.0

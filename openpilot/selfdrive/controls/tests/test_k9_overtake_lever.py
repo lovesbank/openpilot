@@ -289,10 +289,15 @@ def test_quiet_message_has_no_sound(monkeypatch):
   from openpilot.selfdrive.selfdrived import events
   monkeypatch.setattr(events, "Params", lambda: NS(get_int=lambda k: 1))
   events._k9_lever[0] = -10.0
+  events._k9_left_car[0] = -10.0
   a = lambda log, bsd=False: events.k9_overtake_alert(None, NS(leftBlindspot=bsd), {'modelV2': NS(meta=NS(desireLog=log))}, True, 0, 0)
   loud, quiet = a("x |K9AV:PROMPT:slow:laneLeft"), a("x |K9AV:ASK:slow:laneLeft")
   assert loud.audible_alert != events.AudibleAlert.none and quiet.audible_alert == events.AudibleAlert.none
-  assert quiet.priority < loud.priority and "왼쪽에 차" in a("x |K9AV:ASK:slow:laneLeft", True).alert_text_2
+  assert quiet.priority < loud.priority and quiet.alert_size == events.AlertSize.small and loud.alert_size == events.AlertSize.mid
+  assert "왼쪽에 차" in a("x |K9AV:ASK:slow:laneLeft", True).alert_text_1
+  assert "왼쪽에 차" in a("x |K9AV:ASK:slow:laneLeft").alert_text_1       # 경고가 꺼져도 2초는 같은 글
+  events._k9_left_car[0] -= 3.0
+  assert "깜빡이" in a("x |K9AV:ASK:slow:laneLeft").alert_text_1
 
 
 def test_return_three_seconds_after_solid_line_ends():

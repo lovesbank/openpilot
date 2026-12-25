@@ -165,3 +165,44 @@ def test_recent_lane_is_trusted_near_the_fork():
   for _ in range(int(6 / .05)):
     c.update(.05, 7.05, .5)
   assert c.sure() == 0 and c.known() == 2
+
+
+def test_just_opened_right_lane_is_watched_first():
+  """12-25 로그 00000208: 939초(열린 지 3초), 1499초(곧 없어지는 합류 차로)."""
+  from openpilot.selfdrive.carrot.k9_noo import NewLane
+  n, v = NewLane(), 50 / 3.6
+  run = lambda w, sec, prob=.9, std=.4, mv=False: [n.update(.05, 1.5, 1.5 + w, prob, std, mv) for _ in range(int(sec / .05))]   # noqa: E731
+  run(3.7, 2)
+  assert not n.wait(600, v)                     # 늘 있던 차로: 기다리지 않음
+  run(0.6, 2)
+  run(3.7, 20)
+  assert n.wait(500, v) and not n.wait(340, v)  # 막 열림: 멀면 기다리고, 350m 안이면 바로
+  assert not n.wait(500, 80 / 3.6)              # 빠른 길은 예전 그대로
+  assert not n.wait(450, 69 / 3.6)              # 25초 거리 안이면 바로
+  run(3.7, 21)
+  assert not n.wait(500, v)
+  run(0.6, .5)
+  assert not n.wait(500, v)                     # 잠깐 튄 값은 무시
+  run(0.6, 1)
+  run(float('nan'), 2)
+  assert n.wait(500, v)
+  run(3.7, .1, mv=True)
+  assert not n.wait(500, v)                     # 차로를 옮기면 처음부터
+
+
+def test_new_right_lane_hold_reaches_the_helper():
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  dh = DesireHelper()
+  dh.k9_new_right.open_t, dh._k9_v = 3.0, 14.0
+  dh.k9_navi_lane, dh.k9_cam_lane.lane = pic([0, 0, 16], 500, cur=2), 2
+  assert dh._k9_lane_hold(False, 500.0) == "NEW" and dh._k9_lane_hold(False, 300.0) == ""
+  assert dh._k9_lane_hold(True, 500.0) != "NEW"
+  dh._k9_learned_here = 577.0                   # 전에 옮긴 곳은 기다리지 않음
+  assert dh._k9_lane_hold(False, 500.0) == ""
+
+
+def test_push_away_from_a_close_car_is_not_a_request():
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.carrot.k9_noo import car_beside
+  assert car_beside([NS(dRel=4.0, yRel=2.6)])
+  assert not car_beside([NS(dRel=4.0, yRel=3.6), NS(dRel=60.0, yRel=2.6)]) and not car_beside([])

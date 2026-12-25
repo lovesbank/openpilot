@@ -459,6 +459,7 @@ def car_parser_result(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMast
 
 
 _k9_lever = [-10.0, False]
+_k9_left_car = [-10.0]   # 왼쪽에 차가 있던 마지막 시각
 
 
 def k9_overtake_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
@@ -471,12 +472,18 @@ def k9_overtake_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Ale
       _k9_lever[1] = False
     _k9_lever[0] = now
   text = "깜빡이를 켜면 추월합니다" if _k9_lever[1] else "깜빡이를 켜면 바로 · 5초 뒤 안전하면 자동"
-  if _k9_lever[1] and getattr(CS, "leftBlindspot", False):
+  if getattr(CS, "leftBlindspot", False):
+    _k9_left_car[0] = now
+  left_car = 0.0 <= now - _k9_left_car[0] < 2.0     # K9(12-25): 후측방 경고가 깜박일 때 글이 왔다 갔다 하지 않게 2초 이어 감
+  if _k9_lever[1] and left_car:
     text = "왼쪽에 차가 있습니다. 지나간 뒤 깜빡이를 켜세요"
   try:
     quiet = " |K9AV:ASK:" in sm['modelV2'].meta.desireLog     # 8초 뒤부터는 소리 없이 화면에만(다른 알림 소리가 묻히지 않게)
   except Exception:
     quiet = False
+  if quiet and _k9_lever[1]:   # K9(12-25 진욱님 2번): 처음 8초만 크게, 그 뒤는 한 줄로 작게. 깜빡이로 추월하는 기능은 그대로
+    return Alert("왼쪽에 차 있음" if left_car else "추월하려면 깜빡이", "", AlertStatus.normal, AlertSize.small,
+                 Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2)
   return Alert("왼쪽 추월할까요?", text, AlertStatus.normal, AlertSize.mid,
                Priority.LOWEST if quiet else Priority.LOW, VisualAlert.none, AudibleAlert.none if quiet else AudibleAlert.prompt, .2)
 

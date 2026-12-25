@@ -196,6 +196,43 @@ def lane_hold(lane, cur, left, dist, live=None):
   return ""
 
 
+NEW_LANE_WAIT_S = 40.0       # 막 열린 옆 차로는 이만큼 지켜봄(교차검증: 12초면 합류 차로가 끝나는 곳에서 옮길 수 있음)
+NEW_LANE_FREE_M, NEW_LANE_FREE_S = 350.0, 25.0   # 분기가 350m 또는 25초 거리보다 가까우면 기다리지 않음
+NEW_LANE_V_MAX = 70.0 / 3.6  # 빠른 길에서는 예전 그대로(교차검증: 두 차로 옮겨야 하는 출구를 놓칠 수 있음)
+PUSH_CAR_Y_M, PUSH_CAR_D, PUSH_CAR_S = 3.0, (-3.0, 15.0), 4.0   # 반대쪽 차가 이렇게 붙어 있었으면 핸들 힘은 '피하기'
+NO_LANE_M = 1.7              # 내 차선 바깥으로 도로 끝까지 이보다 좁으면 차로 없음
+
+
+class NewLane:
+  """K9(12-25) 옆 차로가 막 열렸는지. 로그 00000208(서부간선로): 939초 열린 지 3초 만에 옮기기 시작해 진욱님이 반대로 밈,
+  1499초에는 곧 없어지는 합류 차로로 들어가려 해 반대로 밈."""
+
+  def __init__(self):
+    self.none_t = 0.0      # '차로 없음'이 이어진 시간
+    self.open_t = 1e3      # 열린 뒤 지난 시간(없던 것을 본 적 없으면 큰 값)
+
+  def update(self, dt, line_y, edge_y, line_prob, edge_std, moving=False):
+    if moving:
+      self.__init__()
+      return self.open_t
+    self.open_t = min(1e3, self.open_t + dt)
+    w = abs(edge_y) - abs(line_y)
+    if not (line_prob > 0.5 and edge_std < 1.0 and w == w):
+      return self.open_t
+    self.none_t = self.none_t + dt if w < NO_LANE_M else 0.0
+    if self.none_t >= 1.0:
+      self.open_t = 0.0      # 아직 없음 = 열린 지 0초
+    return self.open_t
+
+  def wait(self, dist, v):
+    return v < NEW_LANE_V_MAX and dist > max(NEW_LANE_FREE_M, v * NEW_LANE_FREE_S) and self.open_t < NEW_LANE_WAIT_S
+
+
+def car_beside(objs):
+  """옆 차가 바짝 붙어 있는가. 로그 00000208 1493~1499초: 왼쪽 2.5m로 지나는 차를 피해 오른쪽으로 민 힘을 '분기로 옮기라'로 알아들음."""
+  return any(PUSH_CAR_D[0] < float(o.dRel) < PUSH_CAR_D[1] and abs(float(o.yRel)) < PUSH_CAR_Y_M for o in objs)
+
+
 class NooObserver:
   def __init__(self):
     self.ok_t = 0.0

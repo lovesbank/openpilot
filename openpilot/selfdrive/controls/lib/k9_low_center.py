@@ -15,7 +15,9 @@ K_RATE = 1.5e-3         # 1초에 바뀌는 양
 AHEAD_S, AHEAD_MIN, AHEAD_MAX = 3.2, 16.0, 28.0     # 빠를수록 멀리 보고 부드럽게(교차검증: 핸들 뻑뻑함이 있으면 시속 25~30에서 천천히 흔들릴 수 있음)
 PROB_MIN = 0.7
 STD_MAX = 0.3           # 차선 위치가 이보다 흐릿하면 안 함
-WIDTH_MIN, WIDTH_MAX, WIDTH_CHANGE = 2.7, 4.0, 0.35     # 차로 폭, 앞쪽에서 폭이 이만큼 달라지면(갈라짐·합쳐짐) 안 함
+WIDTH_MIN, WIDTH_MAX, WIDTH_CHANGE = 2.5, 4.0, 0.35  # 12-25: 2.7 → 2.5. 서부간선로 차로 폭이 2.6~2.8m라 거의 쉬고 있었음
+                                                     # 차로 폭, 앞쪽에서 폭이 이만큼 달라지면(갈라짐·합쳐짐) 안 함
+NARROW_M, SIDE_NEAR_NARROW_M = 2.7, 2.7   # 좁은 차로에서는 옆 차가 이보다 가까우면 그쪽으로 안 감
 OFF_MAX = 0.75          # 가운데에서 이보다 멀면 차로를 옮기는 중일 수 있어 안 함
 ROAD_K_MAX = 0.006      # 반경 170m보다 급한 굽이·교차로 회전은 모델에 맡김
 MODEL_AWAY_M = 0.35     # 모델이 앞쪽에서 가운데 반대로 이만큼 더 벗어나려 하면(장애물 비켜 가기) 안 함
@@ -74,8 +76,9 @@ class LowCenter:
       off1 = _interp(at, path_x, path_y) - (_interp(at, line_x, left_y) + _interp(at, line_x, right_y)) / 2.0
       if abs(off1) > abs(off0) + MODEL_AWAY_M:
         return 0.0, "avoid"
+    near = SIDE_NEAR_M if w0 >= NARROW_M else SIDE_NEAR_NARROW_M   # 교차검증: 후측방 경고는 시속 20 아래에서 안 켜져 레이더만 믿을 수 있음
     for drel, yabs, right in side:
-      if right == (d > 0) and SIDE_D[0] < drel < SIDE_D[1] and yabs < SIDE_NEAR_M:
+      if right == (d > 0) and SIDE_D[0] < drel < SIDE_D[1] and yabs < near:
         return 0.0, "side"
     fade = 1.0 if v <= V_FULL else (V_ZERO - v) / (V_ZERO - V_FULL)
     k = max(-K_MAX, min(K_MAX, d)) * fade

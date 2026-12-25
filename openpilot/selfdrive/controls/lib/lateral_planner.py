@@ -216,6 +216,8 @@ class LateralPlanner:
         rs = sm['radarState']
         side = [(float(o.dRel), abs(float(o.yRel)), float(o.yRel) < 0.0) for objs in (rs.leadsLeft, rs.leadsRight, rs.leadsCenter) for o in objs
                 if abs(float(o.yRel)) > 0.8]
+        if float(self.LP.rll_y[0] - self.LP.lll_y[0]) < 2.7:   # 교차검증(12-25): 좁은 차로에서는 후측방 경고가 켜진 쪽으로 가지 않음
+          side += [(0.0, 2.0, r) for on, r in ((cs.leftBlindspot, False), (cs.rightBlindspot, True)) if on]
         clear = max(float(md.laneLineStds[1]), float(md.laneLineStds[2])) <= LOW_CENTER_STD_MAX   # LP.l_prob는 흐릿함·폭으로 이미 깎여 절반만 켜짐
         self.k9_low_center.update(DT_MDL, float(cs.vEgo), bool(sm['carControl'].latActive) if sm.seen.get('carControl', False) else False,
                                   busy, bool(cs.steeringPressed), float(self.LP.lll_prob) if clear else 0.0, float(self.LP.rll_prob) if clear else 0.0,
