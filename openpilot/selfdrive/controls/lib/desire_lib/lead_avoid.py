@@ -54,6 +54,8 @@ class AvoidConfig:
   return_retry_s: float = 10.0        # 다시 해 보기까지 쉬는 시간
   return_look_m: float = 80.0         # 복귀할 차로 앞쪽 이 거리 안에 느린 차가 또 있으면 복귀하지 않고 계속 추월
   return_slow_margin: float = 5 * KPH  # 그 차가 우리보다 이만큼 이상 느리면 '또 추월할 차'
+  return_look_s: float = 30.0         # K9(12-25): 지금 속도 차이로 이 시간 안에 따라잡을 느린 차가 있으면 복귀하지 않음
+  return_look_max_m: float = 200.0    # 위 거리의 상한(레이더가 믿을 만한 거리)
   stall_cancel_s: float = 15.0        # 추월 중 앞차와의 차이가 줄지 않는 시간이 이만큼이면 추월 취소하고 원래 차로로
   stall_closing: float = 3 * KPH      # 이 속도 차이보다 덜 빠르면 '못 따라잡는 중'
   side_block_front_m: float = 40.0    # 옆 차선 앞쪽 이 거리 안에 차가 있으면 그쪽은 막힘
@@ -92,6 +94,8 @@ class AvoidInput:
   right_lead_status: bool = False  # 오른쪽 차선 앞차(레이더). 연속 추월 판단용
   right_lead_drel: float = 0.0
   right_lead_vlead: float = 0.0
+  ret_slow_drel: float = 0.0       # K9(12-25): 돌아갈 쪽·앞쪽에서 가장 가까운 '나보다 느린 차'(0 = 없음)
+  ret_slow_vlead: float = 0.0
   lane_change_dir: str = ''        # 방금 끝난 차선 변경 방향('laneLeft'/'laneRight', 모르면 '')
   lane_change_moving: bool = False # 차가 실제로 옆으로 옮기는 중(대기 단계 제외)
   lane_change_cancelled: bool = False  # 끝났지만 선을 넘은 뒤 취소된 것(진욱님이 되돌렸을 수 있음)
@@ -238,8 +242,9 @@ class LeadAvoidJudge:
         self.ret.update(phase='returning', moved=False)
         self.reason = f"cancel:{back}"
         return self._emit(back)
-      elif not exit_near and self.ret['gap'] < -c.return_pass_margin_m and back == 'laneRight' and x.right_lead_status and \
-           0 < x.right_lead_drel < c.return_look_m and x.right_lead_vlead < x.v_ego - c.return_slow_margin:
+      elif not exit_near and self.ret['gap'] < -c.return_pass_margin_m and back == 'laneRight' and \
+           ((x.right_lead_status and 0 < x.right_lead_drel < c.return_look_m and x.right_lead_vlead < x.v_ego - c.return_slow_margin) or
+            slow_ahead(x, c)):
         # K9(12-19 진욱님): 돌아갈 차로 앞에 느린 차가 또 있으면 그 차도 마저 추월(왼쪽 차로 유지)
         self.reason = 'keep_passing'
       elif c.stay_mid and back == 'laneRight' and self.ret['gap'] < -c.return_pass_margin_m and self.mid_t >= c.stay_mid_s - 1e-6:
@@ -379,6 +384,15 @@ class LeadAvoidJudge:
     return d if self.cfg.mode >= 2 else ('shadow:' + d)
 
 
+def slow_ahead(x, c):
+  """돌아갈 쪽·앞쪽의 느린 차를 지금 속도 차이로 return_look_s 안에 따라잡는가(최소 return_look_m, 최대 return_look_max_m)."""
+  d = float(getattr(x, "ret_slow_drel", 0.0))
+  if d <= 0:
+    return False
+  closing = x.v_ego - float(getattr(x, "ret_slow_vlead", 0.0))
+  return closing > c.return_slow_margin and d < min(c.return_look_max_m, max(c.return_look_m, c.return_look_s * closing))
+
+
 class PassLaneTimer:
   """K9(12-25 진욱님 "1차로 정속 주행 1분 이상 못하게, 1·2차로에 차가 없으면 2차로로, 깜빡이 안 켜도 자동으로").
   1차로에 limit_s 넘게 머물렀고, 앞(1차로)에 차가 없고, 오른쪽 차로가 비어 있으면 True를 한 번 돌려준다.
@@ -413,6 +427,9 @@ class PassLaneTimer:
     if x.lead_status and 0 < x.lead_drel < self.LEAD_CLEAR_M:
       return False
     if not right_ok or (x.right_lead_status and 0 < x.right_lead_drel < self.RIGHT_CLEAR_M):
+      return False
+    # K9(12-25 진욱님): 곧 따라잡을 느린 차가 앞에 있으면 1차로에 둠(들어갔다가 속도 줄이지 않게). 오른쪽 출구 2km 안은 예외
+    if slow_ahead(x, cfg) and not (x.exit_right and x.dist_to_turn_m < cfg.turn_block_m):
       return False
     self.cool = self.RETRY_S
     return True

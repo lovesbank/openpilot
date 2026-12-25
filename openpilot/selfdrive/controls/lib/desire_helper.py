@@ -26,6 +26,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
+from openpilot.selfdrive.controls.lib.desire_lib.k9_passed_car import PassedCar
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
@@ -158,6 +159,7 @@ K9_ASK_FORGET_S = 20.0   # 이만큼 없으면 잊음(그 전에 다시 생기�
 
 
 class DesireHelper:
+  k9_passed_block = (False, False)   # K9(12-25): 막 앞지른 옆 차 기억(왼, 오른). update()가 매번 새로 씀
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
                kick_supported=False):
     self.params = Params()
@@ -817,9 +819,19 @@ class DesireHelper:
 
     # obstacles
     v_ego = carstate.vEgo
-    self.left.update_obstacles(v_ego, radarState.leadLeft, carstate.leftBlindspot, ignore_bsd,
+    # K9(12-25, 로그 00000204 1110초): 막 앞질러 앞 레이더에서 사라진 옆 차는 뒤로 충분히 멀어질 때까지 사각지대 차로 넘겨 줌
+    k9_pl = k9_pr = False
+    try:
+      if not hasattr(self, "_k9_passed"):
+        self._k9_passed = (PassedCar(), PassedCar())
+      k9_pl = self._k9_passed[0].update(DT_MDL, v_ego, [(o.dRel, o.yRel, o.vRel) for o in radarState.leadsLeft])
+      k9_pr = self._k9_passed[1].update(DT_MDL, v_ego, [(o.dRel, o.yRel, o.vRel) for o in radarState.leadsRight])
+    except Exception:
+      k9_pl = k9_pr = True      # 교차검증(12-25): 셈이 고장 나면 '차 있음'으로 봄(안전한 쪽)
+    self.k9_passed_block = (k9_pl, k9_pr)
+    self.left.update_obstacles(v_ego, radarState.leadLeft, carstate.leftBlindspot or k9_pl, ignore_bsd,
                                bsd_hold_sec=2.0, radar_objects=radarState.leadsLeft)
-    self.right.update_obstacles(v_ego, radarState.leadRight, carstate.rightBlindspot, ignore_bsd,
+    self.right.update_obstacles(v_ego, radarState.leadRight, carstate.rightBlindspot or k9_pr, ignore_bsd,
                                 bsd_hold_sec=2.0, radar_objects=radarState.leadsRight)
 
     # compute available (include BSD+object)
@@ -2034,7 +2046,7 @@ class DesireHelper:
       # K9(12-22 진욱님): 제한속도 80 도로까지(80~99는 고속도로·자동차전용도로만)
       # 추월 뒤 오른쪽으로 돌아오는 것은 도로 종류와 상관없이 허용(도중에 도로 정보가 끊겨도 추월 차로에 남지 않게)
       highway = self._k9_overtake_road(carstate, carrotMan) or (p.startswith(("return:", "cancel:")) and not left)
-      bsd = bool(carstate.leftBlindspot if left else carstate.rightBlindspot)
+      bsd = bool((carstate.leftBlindspot if left else carstate.rightBlindspot) or self.k9_passed_block[0 if left else 1])
       ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
             side.lane_available and side.lane_change_available and not bsd and side.bsd_hold_counter == 0 and
             not side.side_object_detected and target_front_clear(radarState, left=left) and
@@ -2692,8 +2704,26 @@ class DesireHelper:
         near = min(ahead, key=lambda z: z.dRel) if ahead else None
         return ok, side.lane_line_info_mod == 0, near
 
-      l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot)
-      r_ok, r_dash, r_lead = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot)
+      l_ok, l_dash, l_lead = side_info(self.left, radarState.leadsLeft, carstate.leftBlindspot or self.k9_passed_block[0])
+      r_ok, r_dash, r_lead = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot or self.k9_passed_block[1])
+      # K9(12-25 진욱님 "2차로 앞 차가 천천히 가는데 굳이 들어가서 속도 줄일 필요가 있니, 그 차까지 추월해야지", 로그 00000204 857초:
+      # 106m 앞 시속 87 차 뒤로 복귀해 104 → 83으로 줄임. 그 차는 레이더 '오른쪽 차' 목록에 없고 '앞차'로만 잡혔음):
+      # 돌아갈 쪽·앞쪽에 보이는 달리는 차 가운데 가장 가까운 '나보다 느린 차'를 판단기에 넘김
+      k9_slow = None
+      try:
+        v0 = float(carstate.vEgo)
+        cands = [(float(o.dRel), float(o.vLead)) for o in radarState.leadsRight if o.dRel > 0 and o.vLead > 8.0]
+        cands += [(float(o.dRel), float(o.vLead)) for o in (radarState.leadOne, radarState.leadTwo) if o.status and o.dRel > 0 and o.vLead > 8.0]
+        cands = [c for c in cands if c[1] < v0 - cfg.return_slow_margin]
+        k9_slow = min(cands) if cands else None
+      except Exception:
+        k9_slow = None
+      # 교차검증(12-25): 레이더가 그 차를 한두 번 놓쳐도 바로 복귀하지 않게 2초 동안은 마지막 값을 씀
+      if k9_slow is not None:
+        self._k9_slow_last, self._k9_slow_t = k9_slow, 2.0
+      elif getattr(self, "_k9_slow_t", 0.0) > 0:
+        self._k9_slow_t -= DT_MDL
+        k9_slow = self._k9_slow_last
       if self.k9OvertakeBusBlock > 0:   # K9(12-21): 티맵 버스전용차로 추정 표시 차로로는 추월·회피 제안 자체를 안 함
         navi_lane = getattr(self, "k9_navi_lane", None)
         l_ok = l_ok and not k9_navi_side_bus(navi_lane, True)
@@ -2717,6 +2747,7 @@ class DesireHelper:
         left_lead_vlead=float(l_lead.vLead) if l_lead else 0.0,
         right_lead_status=r_lead is not None, right_lead_drel=float(r_lead.dRel) if r_lead else 0.0,
         right_lead_vlead=float(r_lead.vLead) if r_lead else 0.0,
+        ret_slow_drel=k9_slow[0] if k9_slow else 0.0, ret_slow_vlead=k9_slow[1] if k9_slow else 0.0,
         lane_change_idle=(lc == LaneChangeState.off), lane_change_done=self._k9_avoid_done,
         lane_change_dir=self._k9_avoid_dir, lane_change_moving=moving, exit_right=exit_right,
         lane_change_cancelled=self._k9_avoid_cancelled,
