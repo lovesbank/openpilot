@@ -379,7 +379,7 @@ class SelfdriveD:
 
     # K9: 앞차 회피 알림 (desire_helper가 modelV2.meta.desireLog에 " |K9AV:PROMPT:<이유>:<방향>"을 싣는다)
     try:
-      k9_log = self.sm['modelV2'].meta.desireLog
+      k9_log = self.sm['modelV2'].meta.desireLog.replace(" |K9AV:ASK:", " |K9AV:PROMPT:")   # ASK: 깜빡이를 켤 때까지 이어지는 추월 안내
       if " |K9AV:PROMPT:" in k9_log and self.sm['modelV2'].meta.laneChangeState == LaneChangeState.off:
         k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1].split(" |", 1)[0]
         k9_event = {"slow:laneLeft": EventName.k9OvertakeLeft, "stopped:laneLeft": EventName.k9AvoidLeft,

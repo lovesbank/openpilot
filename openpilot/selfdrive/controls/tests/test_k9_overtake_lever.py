@@ -231,3 +231,84 @@ def test_alert_text_follows_setting(monkeypatch):
     monkeypatch.setattr(events, "Params", lambda on=on: NS(get_int=lambda k: on))
     events._k9_lever[0] = -10.0
     assert word in events.k9_overtake_alert(None, None, None, True, 0, 0).alert_text_2
+
+
+def test_overtake_message_stays_until_blinker():
+  """12-25: 8초 뜨고 32초 사라지던 안내를 깜빡이를 켤 때까지 유지. 소리 나는 알림(PROMPT)은 처음 8초만."""
+  def setup():
+    dh, cs, cm, rs = _ov(autobl=0, prompt="")
+    dh.k9OvertakeLever, dh.k9OvertakeColor, dh._k9_prompt_frames = 1, 0, 0
+    cs.vEgo, cs.vCruise, cs.steeringTorque, cs.brakePressed = 80 * KPH, 120.0, 0.0, False
+    cm.vTurnSpeed = 0
+    rs.leadOne = NS(status=True, dRel=62.0, vLead=79 * KPH, vRel=0.0, modelProb=0.99, aLeadK=0.0, radar=True, radarTrackId=3)
+    for s in (dh.left, dh.right):
+      s.lane_change_available_geom, s.lane_line_info_mod = True, 0
+
+    def go(sec):
+      seen = []
+      for _ in range(int(sec / DT_MDL)):
+        dh._k9_lead_avoid(cs, cm, rs, True, 0)
+        assert "ERR" not in dh.k9AvoidLog, dh.k9AvoidLog
+        loud = dh._k9_prompt_frames > 0 and not (dh._k9_ask and dh._k9_ask_t >= 8.0)
+        seen.append("P" if loud else "A" if dh._k9_ask and dh._k9_ask_bad < 3.0 else "-")
+      return "".join(seen)
+    return dh, cs, cm, rs, go
+
+  dh, cs, cm, rs, go = setup()
+  s = go(120.0).lstrip("-")
+  assert len(s) * DT_MDL > 105.0 and "-" not in s and 7.5 <= s.count("P") * DT_MDL <= 8.5 and s.rstrip("A").count("A") == 0
+  cs.leftBlindspot = True                             # 뒤차가 지나가는 동안에도 유지
+  assert set(go(20.0)) == {"A"}
+  cs.leftBlindspot = False
+  rs.leadOne.vLead = 119 * KPH                        # 앞차가 빨라짐: 3초 뒤 감춤, 20초 뒤 잊음
+  s = go(25.0)
+  assert s.rstrip("-").count("A") * DT_MDL <= 3.1 and not dh._k9_ask
+
+  dh, cs, cm, rs, go = setup()
+  go(60.0)
+  cs.leftBlinker = True                               # 깜빡이를 켜면 안내는 끝나고 추월 요청으로
+  go(0.2)
+  assert not dh._k9_ask and dh._k9_prompt_frames > 0 and dh.k9_lead_avoid.ret['phase'] == 'going'
+
+  for change in ("right", "off", "lever0"):
+    dh, cs, cm, rs, go = setup()
+    go(60.0)
+    assert dh._k9_ask
+    if change == "right":
+      cs.rightBlinker = True
+      go(0.1)
+    elif change == "off":
+      dh._k9_lead_avoid(cs, cm, rs, False, 0)
+    else:
+      dh.k9OvertakeLever = 0
+      go(0.1)
+    assert not dh._k9_ask, change
+
+
+def test_quiet_message_has_no_sound(monkeypatch):
+  from openpilot.selfdrive.selfdrived import events
+  monkeypatch.setattr(events, "Params", lambda: NS(get_int=lambda k: 1))
+  events._k9_lever[0] = -10.0
+  a = lambda log, bsd=False: events.k9_overtake_alert(None, NS(leftBlindspot=bsd), {'modelV2': NS(meta=NS(desireLog=log))}, True, 0, 0)
+  loud, quiet = a("x |K9AV:PROMPT:slow:laneLeft"), a("x |K9AV:ASK:slow:laneLeft")
+  assert loud.audible_alert != events.AudibleAlert.none and quiet.audible_alert == events.AudibleAlert.none
+  assert quiet.priority < loud.priority and "왼쪽에 차" in a("x |K9AV:ASK:slow:laneLeft", True).alert_text_2
+
+
+def test_return_three_seconds_after_solid_line_ends():
+  """12-25 로그 00000207: 50m 앞섰는데 실선이 잠깐 있어 점선 8초를 다시 세느라 120m 넘게 감."""
+  def passed():
+    j = ready()
+    assert j.update(base(**NEAR, **LIT)) == 'laneLeft'
+    run(j, base(lane_change_idle=False, lane_change_moving=True, **NEAR, **LIT), 3.0)
+    j.update(base(lane_change_done=True, lane_change_dir='laneLeft', **NEAR, **LIT))
+    j.ret['gap'] = -55.0
+    j.rdash_t = 0.0
+    return j
+  j = passed()
+  assert run(j, base(**{**FAST, 'right_dashed': False}), 5.0) is None        # 실선에서는 돌아오지 않음
+  assert run(j, base(**FAST), 2.8) is None and run(j, base(**FAST), 0.4) == 'laneRight'
+  j = passed()
+  assert run(j, base(**{**FAST, 'tunnel': True}), 10.0) is None               # 터널에서는 쉼
+  j = passed()
+  assert run(j, base(**{**FAST, 'right_ok': False}), 10.0) is None            # 옆에 차가 있으면 안 돌아옴

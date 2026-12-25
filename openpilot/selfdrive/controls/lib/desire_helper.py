@@ -152,6 +152,10 @@ def k9_navi_lane_prep(lane):
   except Exception:
     return None
 
+K9_ASK_HIDE_S = 3.0      # 추월할 이유가 이만큼 이어서 없으면 안내를 감춤(값이 흔들려도 깜박이지 않게)
+K9_ASK_FORGET_S = 20.0   # 이만큼 없으면 잊음(그 전에 다시 생기면 이어서 보여 줌)
+
+
 class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
                kick_supported=False):
@@ -271,6 +275,7 @@ class DesireHelper:
     self._k9_avoid_done = False      # 끝났는데 아직 판단부에 알리지 못함(핸들 보조가 잠깐 끊긴 때)
     self.k9AvoidLog = ""
     self._k9_log_frames = 0
+    self._k9_ask, self._k9_ask_bad, self._k9_ask_t = False, 0.0, 0.0   # K9(12-25): 깜빡이를 켤 때까지 추월 안내를 화면에 유지(표시만)
     self.k9Prompt = ""          # 예: "slow:laneLeft" (selfdrived가 알림으로 표시)
     self._k9_prompt_frames = 0
     # K9 길가·갓길 정차 차량 비켜가기 (차선 안에서만)
@@ -1655,11 +1660,14 @@ class DesireHelper:
         k9_parts.append(f"K9OT:{int(getattr(self, '_k9_road_limit', 0))}:{int(self.k9OvertakeAccel)}")
     except Exception:
       pass
-    if self._k9_prompt_frames > 0:
+    if self._k9_prompt_frames > 0 and not (self._k9_ask and self._k9_ask_t >= 8.0):
       k9_parts.append(f"K9AV:PROMPT:{self.k9Prompt}")
-    elif self._k9_log_frames > 0:
-      self._k9_log_frames -= 1
-      k9_parts.append(self.k9AvoidLog)
+    else:
+      if self._k9_ask and self._k9_ask_bad < K9_ASK_HIDE_S:
+        k9_parts.append("K9AV:ASK:slow:laneLeft")
+      if self._k9_log_frames > 0:        # 안내가 떠 있어도 진단 기록은 제때 남김(교차검증 12-25)
+        self._k9_log_frames -= 1
+        k9_parts.append(self.k9AvoidLog)
     if self.k9_noo.log:
       k9_parts.append(self.k9_noo.log)
     if self._k9_city_solid and self.lane_change_state != LaneChangeState.off:
@@ -2572,6 +2580,22 @@ class DesireHelper:
     if self._k9_color_judge.pending is not None or self._k9_color_judge.cooldown > 0 or self._k9_color_judge.ldash_t > 0:
       self._k9_color_judge = LeadAvoidJudge(AvoidConfig(mode=1))
 
+  def _k9_keep_asking(self, judge, x, carstate):
+    """K9(12-25 진욱님 "깜빡이를 넣을 때까지 계속 그 메시지를 줘야"): 추월 안내가 8초 뜨고 32초 사라지던 것을, 느린 앞차가 있는 동안 계속 보여 줌.
+    화면 표시만 한다. 차로를 옮길지는 전과 같이 깜빡이를 켠 뒤 판단기와 안전 확인이 정한다."""
+    if not judge.cfg.lever or carstate.leftBlinker or carstate.rightBlinker or x.lane_change_moving or judge.ret is not None and \
+       judge.ret['phase'] != 'going' or (self._k9_prompt_frames > 0 and not str(self.k9Prompt).startswith("slow:")):
+      self._k9_ask = False
+    elif self._k9_prompt_frames > 0:
+      # 처음 8초는 소리 나는 알림(PROMPT), 그 뒤는 소리 없는 안내(ASK). 소리를 계속 붙여 두면 '멈춘 차' 알림 소리가 묻힘
+      self._k9_ask_t = self._k9_ask_t + x.dt if self._k9_ask else 0.0
+      self._k9_ask, self._k9_ask_bad = True, 0.0
+    elif self._k9_ask:
+      self._k9_ask_t = max(8.0, self._k9_ask_t)
+      self._k9_ask_bad = 0.0 if judge._lever_valid(x) else self._k9_ask_bad + x.dt
+      if self._k9_ask_bad >= K9_ASK_FORGET_S:
+        self._k9_ask = False
+
   def _k9_lead_avoid(self, carstate, carrotMan, radarState, lateral_active, stalk_press):
     """K9 앞차 회피 판단. 모드 2에서 알림(self.k9Prompt)을 설정한다. 차선 변경을 직접 요청하지 않는다."""
     lc = self.lane_change_state
@@ -2599,6 +2623,7 @@ class DesireHelper:
     judge.cfg.fast_margin = 20 / 3.6 if self.k9OvertakeFast > 0 and self.k9LeadAvoidMode >= 4 else 0.0
     if judge.cfg.mode <= 0 or not lateral_active:
       judge.manual(DT_MDL)
+      self._k9_ask = False
       self._k9_avoid_off_n += 1
       if self._k9_avoid_off_n * DT_MDL >= 1.0:
         self._k9_avoid_done = False    # 오래된 '끝남'을 나중에 알리지 않음
@@ -2674,7 +2699,11 @@ class DesireHelper:
         self._k9_prompt_frames = max(self._k9_prompt_frames, int(1.0 / DT_MDL))   # 깜빡이를 켜 두고 옆이 비기를 기다리는 동안 유지
       self._k9_avoid_done = False
       self._k9_drop_return_prompt()
+      self._k9_keep_asking(judge, x, carstate)
+      if self._k9_ask and self._k9_exit_keep(carrotMan, True):
+        self._k9_ask = False        # 출구 차로를 지키는 동안은 추월을 권하지 않음
     except Exception as e:
+      self._k9_ask = False
       self.k9AvoidLog = f"K9AV:ERR:{type(e).__name__}"
       self._k9_log_frames = int(2.0 / DT_MDL)
       return None

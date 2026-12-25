@@ -471,8 +471,14 @@ def k9_overtake_alert(CP, CS, sm, metric, soft_disable_time, personality) -> Ale
       _k9_lever[1] = False
     _k9_lever[0] = now
   text = "깜빡이를 켜면 추월합니다" if _k9_lever[1] else "깜빡이를 켜면 바로 · 5초 뒤 안전하면 자동"
+  if _k9_lever[1] and getattr(CS, "leftBlindspot", False):
+    text = "왼쪽에 차가 있습니다. 지나간 뒤 깜빡이를 켜세요"
+  try:
+    quiet = " |K9AV:ASK:" in sm['modelV2'].meta.desireLog     # 8초 뒤부터는 소리 없이 화면에만(다른 알림 소리가 묻히지 않게)
+  except Exception:
+    quiet = False
   return Alert("왼쪽 추월할까요?", text, AlertStatus.normal, AlertSize.mid,
-               Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2)
+               Priority.LOWEST if quiet else Priority.LOW, VisualAlert.none, AudibleAlert.none if quiet else AudibleAlert.prompt, .2)
 
 
 EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {

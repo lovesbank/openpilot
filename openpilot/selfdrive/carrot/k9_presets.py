@@ -243,6 +243,8 @@ PRESETS = [
   (39, {"K9OvertakeLever": 1, "K9AutoBlinker": 0}),
   # 40: 2026-12-24 진욱님 "깜빡이 켜면 자동 차선변경 부활해 놓고 설정에서 0으로": 기능은 되살리고 꺼 둠
   (40, {"K9BlinkerNoLaneChange": 1, "K9BlinkerLaneChange": 0}),
+  # 41: 2026-12-25 진욱님 "추월할 때 너무 급격하게 속도가 올라가 동승자가 놀랄 것 같다": 추월 가속 1.2 → 0.8, 천천히 올림
+  (41, {"K9OvertakeAccel": 80}),
 ]
 
 

@@ -47,6 +47,9 @@ class AvoidConfig:
   return_pass_margin_m: float = 50.0  # 추월한 차보다 이만큼 앞서면 복귀(12-19 진욱님: 50m)
   return_timeout_s: float = 180.0     # 이 시간 안에 복귀 못 하면 포기(여러 대 연속 추월 고려, 12-19 진욱님: 3분)
   return_touch_s: float = 1.0         # K9(12-22): 핸들·브레이크 조작이 이만큼 이어져야 복귀 포기(로그: 고속도로에서 잡힌 134번 중 108번이 1초 이하로 스친 것)
+  # K9(12-25 진욱님 "50~70m 멀어지면 바로 복귀"): 돌아갈 때는 점선을 3초만 확인. 전에는 8초라 실선을 잠깐 지나면 120m 넘게 가서야 돌아옴
+  # (로그 00000207). 8초는 터널 안에서 실선이 점선으로 잘못 읽힌 일 때문인데, 터널 표시가 켜져 있으면 복귀 자체를 쉼
+  return_dashed_s: float = 3.0
   return_tries: int = 3               # 복귀 요청이 옆 차 등으로 막혔을 때 다시 해 보는 횟수(처음 포함)
   return_retry_s: float = 10.0        # 다시 해 보기까지 쉬는 시간
   return_look_m: float = 80.0         # 복귀할 차로 앞쪽 이 거리 안에 느린 차가 또 있으면 복귀하지 않고 계속 추월
@@ -217,7 +220,7 @@ class LeadAvoidJudge:
     # 복귀 진행
     if self.ret is not None and self.ret.get('phase') == 'passing':
       back = 'laneRight' if self.ret['dir'] == 'laneLeft' else 'laneLeft'
-      back_ok = right_ok if back == 'laneRight' else left_ok
+      back_ok = (x.right_ok and self.rdash_t >= c.return_dashed_s) if back == 'laneRight' else left_ok
       closing = x.v_ego - self.ret['vlead']
       self.ret['stall'] = self.ret.get('stall', 0.0) + x.dt if closing < c.stall_closing else 0.0
       # K9(12-22): 오른쪽 출구 2km 안이면 '계속 추월'하지 않음(새 추월을 막는 거리와 같음)
