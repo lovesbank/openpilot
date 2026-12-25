@@ -222,3 +222,15 @@ def test_cancelled_turn_lane_change_stays_cancelled():
   h.atc_active = 2
   step("turn left prepare", 690)
   assert h.atc_active == 0
+
+
+def test_exiting_car_is_not_a_merging_car():
+  """12-25 로그 00000207 2425초: 내 차로에서 새로 열린 오른쪽 출구 차로로 빠지는 차(처음에 선에 걸쳐 보임)에는 비켜 주지 않음."""
+  assert opened(objs=[(7, 50.0, 22.0, -2.5)])[1] == []                        # 처음에 내 차로 쪽(옆 2.5m)
+  assert opened(objs=[(7, 50.0, 22.0, -3.6)])[1] == ["laneLeft"]              # 처음부터 옆 차로에 있는 차 = 합류 차
+  m = MergeYield()
+  run(m, 4.0)
+  out = []
+  for k in range(100):                                                        # 옆 차로에 있다가 바깥으로 멀어짐 = 나가는 차
+    out += run(m, DT, right_p=0.7, right_gap=5.5, objs=[(7, 50.0, 22.0, -3.0 - 0.05 * k)])
+  assert out == []

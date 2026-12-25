@@ -1877,7 +1877,7 @@ class DesireHelper:
 
       own = [int(o.radarTrackId) for o in radarState.leadsCenter] + \
             [int(o.radarTrackId) for o in (radarState.leadOne, radarState.leadTwo) if o.status]
-      objs = [(int(o.radarTrackId), float(o.dRel), float(o.vLead)) for o in (*radarState.leadsRight, *radarState.leadsRight2)
+      objs = [(int(o.radarTrackId), float(o.dRel), float(o.vLead), float(o.yRel)) for o in (*radarState.leadsRight, *radarState.leadsRight2)
               if -7.5 < float(o.yRel) < -2.0]
       right_y = float(lines[2].y[0])
       go = my.update(DT_MDL, bool(highway and lateral_active), float(carstate.vEgo),
