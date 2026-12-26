@@ -1431,38 +1431,11 @@ class HudRenderer(Widget):
                        rl.Vector2(base.x + uy * head * .55, base.y - ux * head * .55),
                        rl.Vector2(base.x - uy * head * .55, base.y + ux * head * .55), color)
 
-  def _k9_lane_guide(self) -> tuple[dict | None, int | None]:
-    """K9(12-26 진욱님): 시내 좌·우회전 1500m 앞부터 최소 차선변경 차로 하나를 노란색으로. (숨은 그림 대신 그릴 그림, 노란 차로 번호). 표시만 함."""
-    now = time.monotonic()
-    last = getattr(self, "_k9_guide_last", None)
-    if last is not None and 0.0 <= now - last[0] < 0.1:
-      return last[1], last[2]
-    info, lane = None, None
-    try:
-      from openpilot.selfdrive.carrot.k9_lane_guide import LaneGuide
-      if getattr(self, "_k9_guide", None) is None:
-        self._k9_guide = LaneGuide()
-      sm = ui_state.sm
-      navi, cm = sm["carrotNavi"], sm["carrotMan"]
-      if navi.connected and sm.valid["carrotNavi"] and 0 <= now - float(sm.recv_time["carrotNavi"]) <= 5.0 and 0 <= now - float(sm.recv_time["carrotMan"]) <= 2.0:
-        pic, lane = self._k9_guide.update(navi, int(cm.xTurnInfo), float(cm.xDistToTurn), float(sm["carState"].vEgo), int(now * 1e9))
-        if pic is not None:
-          info = {"count": len(pic[1]), "turn_info": pic[1], "available": pic[2], "etc_info": pic[3]}
-    except Exception:
-      info, lane = None, None
-    self._k9_guide_last = (now, info, lane)
-    return info, lane
-
   def _draw_lane_info_hud(self, rect: rl.Rectangle) -> None:
     if rect.width < 1200:
       return
 
     lane_info = self._get_lane_info_hud_data()
-    k9_info, k9_yellow = self._k9_lane_guide()
-    if k9_info is not None and k9_yellow is not None:
-      lane_info = k9_info      # 노란 차로를 계산한 바로 그 그림(가까운 교차로 그림이 숨어 있으면 다음 교차로)
-    else:
-      k9_yellow = None
     if lane_info is None:
       return
 
@@ -1511,8 +1484,7 @@ class HudRenderer(Widget):
       # Availability carries direction bits; recommendation is a separate flag.
       is_available = (turn_code is not None and 0 < turn_code <= 0x3f and
                       0 < avail_val <= 0x3f and not avail_val & ~turn_code)
-      # K9(12-27 진욱님 "녹색은 녹색대로, 그 녹색 차로 중 최선을 노란색으로"): 노란 차로를 보여 주는 동안 갈 수 있는 차로는 모두 녹색
-      if is_available and (k9_yellow is not None or (0 <= etc_val <= 0xff and etc_val & 0x80)):
+      if is_available and 0 <= etc_val <= 0xff and etc_val & 0x80:
         fill = rl.Color(125, 225, 145, 195)  # Recommended lane
         outline = rl.Color(90, 230, 120, 240)
         arrow_color = rl.WHITE
@@ -1524,11 +1496,6 @@ class HudRenderer(Widget):
         fill = rl.Color(105, 112, 125, 165)  # Unavailable or unknown
         outline = rl.Color(150, 158, 170, 200)
         arrow_color = rl.Color(210, 215, 225, 180)
-
-      if idx == k9_yellow:       # K9: 타고 갈 차로
-        fill = rl.Color(255, 205, 30, 235)
-        outline = rl.Color(255, 235, 120, 255)
-        arrow_color = rl.Color(25, 25, 25, 255)
 
       cell_x = start_x + idx * (cell_w + gap)
       self._draw_round_box(
