@@ -44,12 +44,12 @@ def _entries(prev, j, nxt):
   return {max(0, min(n - 1, lo + k)), max(0, min(n - 1, hi + k))}
 
 
-def _cost(pics, left):
-  """첫 그림의 차로별 (앞으로 바꿀 차로 수). 갈 수 없는 차로는 빠짐."""
+def _cost(pics, want=0):
+  """want: 마지막 그림이 회전할 교차로일 때 그 회전 화살표(그쪽으로 갈 수 있는 차로만 셈). 첫 그림의 차로별 (앞으로 바꿀 차로 수). 갈 수 없는 차로는 빠짐."""
   nxt = None
   for n in range(len(pics) - 1, -1, -1):
     pic = pics[n]
-    ways = [i for i in range(_count(pic)) if _ok(pic, i)]
+    ways = [i for i in range(_count(pic)) if _ok(pic, i) and (n < len(pics) - 1 or not want or int(pic[2][i]) & want)]
     if not ways:
       return {}
     if nxt is None:
@@ -78,12 +78,8 @@ def pick(pics, turn_d, left):
         break
   if not use:
     return None
-  if found:
-    want = LEFT_BITS if left else RIGHT_BITS
-    last = use[-1]
-    if not any(_ok(last, i) and int(last[2][i]) & want for i in range(_count(last))):
-      return None                        # 회전 그림이 안내와 맞지 않음: 틀린 차로를 칠하지 않음
-  cost = _cost(use, left)
+  # 회전 그림이 안내와 맞지 않으면(그쪽으로 갈 수 있는 차로 없음) 비어 있게 되어 틀린 차로를 칠하지 않음
+  cost = _cost(use, (LEFT_BITS if left else RIGHT_BITS) if found else 0)
   if not cost:
     return None
   if not found:                          # 회전할 교차로 그림이 아직 안 옴(교차로가 4개보다 많음): 그쪽 끝으로 갈수록 좋음
@@ -97,9 +93,8 @@ def pick(pics, turn_d, left):
   return min(best) if left else max(best)
 
 
-def _pic(lane, now_ns, v_ego):
-  age = max(0.0, now_ns / 1e9 - int(lane.meta.receivedMonoTimeNanos) / 1e9) if int(lane.meta.receivedMonoTimeNanos) > 0 else 0.0
-  return (float(lane.distanceM) - age * v_ego, [int(v) for v in lane.turnInfo], [int(v) for v in lane.available], [int(v) for v in lane.etcInfo])
+def _pic(lane, moved):
+  return (float(lane.distanceM) - moved, [int(v) for v in lane.turnInfo], [int(v) for v in lane.available], [int(v) for v in lane.etcInfo])
 
 
 def _same(a, b):
@@ -111,32 +106,54 @@ class LaneGuide:
 
   def __init__(self):
     self.key, self.seen, self.shown = None, None, None
+    self.now, self.rx = None, {}         # 티맵 값을 받은 시각별로 그 뒤 실제로 달린 거리(m)
+    self.near, self.near_t = None, 0     # 숨기 전까지 그리던 그림
+
+  def _moved(self, lane, now_ns, step):
+    """그 그림을 받은 뒤 달린 거리. 신호에 서 있는 동안 티맵이 다시 보내지 않아도 거리가 부풀지 않게 달린 만큼만 셈(12-26 교차검증)."""
+    rx = int(lane.meta.receivedMonoTimeNanos)
+    if rx not in self.fresh:
+      self.fresh[rx] = self.rx[rx] + step if rx in self.rx else min(1.0, max(0.0, (now_ns - rx) / 1e9)) * self.v if rx > 0 else 0.0
+    return self.fresh[rx]
 
   def update(self, navi, turn_info, turn_d, v_ego, now_ns):
     if turn_info not in (1, 2) or not 0.0 < turn_d <= SHOW_M:
       self.__init__()
       return None, None
+    dt = 0.0 if self.now is None else min(0.5, max(0.0, (now_ns - self.now) / 1e9))
+    self.now, self.v, self.fresh = now_ns, max(0.0, v_ego), {}
+    step = dt * self.v
     pics = []
     for lane in navi.laneAhead:
       if lane.meta.present and int(lane.count) == len(lane.turnInfo) == len(lane.available):
-        p = _pic(lane, now_ns, v_ego)
+        p = _pic(lane, self._moved(lane, now_ns, step))
         if p[0] > -10.0:
           pics.append(p)
     pics.sort(key=lambda p: p[0])
     cur = navi.laneCurrent
     if cur.meta.present and cur.visible and int(cur.count) == len(cur.turnInfo) == len(cur.available) > 0:
-      c = _pic(cur, now_ns, v_ego)
+      c = _pic(cur, self._moved(cur, now_ns, step))
       # 화면의 그림과 같은 교차로부터 셈. 목록에 없으면 맨 앞에 붙임
       at = next((i for i, p in enumerate(pics) if _same(p, c) and abs(p[0] - c[0]) <= 40.0), None)
       if at is not None:
         pics = pics[at:]
       else:
         pics = [c] + [p for p in pics if p[0] > c[0] + 20.0]
+    self.rx = self.fresh
+    # 지금 그림이 잠깐 숨었다 나와도 1초는 그리던 교차로보다 앞(가까운) 그림으로 되돌아가지 않음
+    if self.near is not None and pics and pics[0][0] < self.near[0] - step - 20.0 and not _same(pics[0], self.near) and now_ns - self.near_t < 1e9:
+      at = next((i for i, p in enumerate(pics) if _same(p, self.near)), None)
+      if at is not None:
+        pics = pics[at:]
+    elif pics:
+      self.near, self.near_t = pics[0], now_ns
     if not pics:
       return None, None
+    if self.near is not None and _same(pics[0], self.near):
+      self.near = pics[0]
     lane = pick(pics, float(turn_d), turn_info == 1)
     # 거리 값이 흔들려 노란 차로가 깜박이지 않게: 같은 그림에서는 새 답이 5번 이어져야 바꿈
-    key = (turn_info, tuple(pics[0][1]), tuple(pics[0][2]))
+    key = (turn_info, tuple(pics[0][1]), tuple(pics[0][2]), tuple(pics[0][3]))
     if key != self.key:
       self.key, self.shown, self.seen = key, lane, None
     elif lane != self.shown:
@@ -146,4 +163,4 @@ class LaneGuide:
         self.shown, self.seen = lane, None
     else:
       self.seen = None
-    return pics[0], self.shown
+    return pics[0], self.shown if pics[0][0] > -15.0 else None      # 지나온 교차로 그림이 남아 있으면 노랑은 지움

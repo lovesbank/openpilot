@@ -391,6 +391,7 @@ def test_blinker_change_stops_when_a_car_appears_before_the_line(drive, left, bl
   out = []
   while not _started(out):
     out = drive.step(1)
+    assert 'K9NOOP' not in drive.h.desireLog                  # 직접 켠 것에는 '차로를 옮깁니다' 알림 없음
     assert drive.now < 40
   setattr(drive.cs, 'leftBlindspot' if left else 'rightBlindspot', blind)
-  assert (drive.step(15)[-1][0] != S.laneChangeStarting) == blind
+  assert (drive.step(15)[-1][0] != S.laneChangeStarting) == blind and 'K9NOOP' not in drive.h.desireLog

@@ -102,3 +102,41 @@ def test_first_picture_is_used_when_the_current_one_is_hidden():
   hidden = _lane(0, [], [], visible=False)
   pic, lane = LaneGuide().update(_navi(hidden, [_lane(700, [S, S], [S, S]), _lane(1200, [L, S], [L, 0])]), 1, 1200, 0.0, 0)
   assert pic[0] == 700 and lane == 0
+
+
+def test_only_lanes_that_turn_count_at_the_turn():
+  assert pick([P(300, [S, SR, S], [S, R, S])], 300, False) == 1
+
+
+def test_red_light_wait_does_not_skip_the_crossing_in_between():
+  """교차검증(12-26): 신호에 60초 서 있다 움직이면 그 시간이 거리로 바뀌어 중간 교차로를 건너뛰고 우회전 전용 차로를 칠하던 것."""
+  g, rx = LaneGuide(), 10 ** 9
+  mid, turn = _lane(100, [S, S, R], [S, S, 0]), _lane(400, [L, S, SR], [0, 0, R])
+  for x in (mid, turn):
+    x.meta.receivedMonoTimeNanos = rx
+  now = rx
+  for i in range(700):
+    now += 10 ** 8
+    pic, lane = g.update(_navi(mid, [mid, turn]), 2, 400, 0.0 if i < 600 else 1.0, now)
+    assert lane == 1 and pic[1] == [S, S, R]
+  assert 88.0 < pic[0] < 92.0
+
+
+def test_driving_shortens_the_distance_between_messages():
+  g, rx = LaneGuide(), 10 ** 9
+  mid, turn = _lane(100, [S, S, R], [S, S, 0]), _lane(400, [L, S, SR], [0, 0, R])
+  for x in (mid, turn):
+    x.meta.receivedMonoTimeNanos = rx
+  for i in range(120):
+    pic, lane = g.update(_navi(_lane(0, [], [], False), [mid, turn]), 2, 400 - i, 10.0, rx + i * 10 ** 8)
+  assert pic[1] == [L, S, SR] and lane == 2
+
+
+def test_blinking_current_picture_does_not_alternate():
+  a, b = _lane(100, [S, S, R], [S, S, 0]), _lane(400, [L, S, SR], [0, S, S])
+  g, seen = LaneGuide(), []
+  for i in range(60):
+    cur = b if i % 2 == 0 else _lane(0, [], [], False)
+    pic, _ = g.update(_navi(cur, [a, b, _lane(800, [S, SR], [0, R])]), 2, 800, 0.0, (i + 10) * 10 ** 8)
+    seen.append(tuple(pic[1]))
+  assert len(set(seen)) == 1

@@ -324,6 +324,7 @@ class DesireHelper:
     # K9(12-24 진욱님) 합류 차 비켜 주기(0 끔, 1 기록만, 2 적용), 카메라가 차선을 놓치면 알림(0 끔, 1 알림만, 2 알림 + 속도는 carrot_serv)
     self.k9MergeYieldMode = self.k9CamPoorMode = 0
     self.k9_yield = None         # 처음 필요할 때 한 번만 읽음
+    self._k9_yield_lamp = False
     self._k9_yield_own = ""      # 지금 차선변경이 비켜 주기가 시작한 것이면 그쪽('L'/'R')
     self._k9_yield_bad = 0
     self._k9_avoid_own = self._k9_ret_again = False   # 추월·복귀가 시작한 이동인지, 옆 차 때문에 멈춘 복귀를 다시 물을지
@@ -1168,6 +1169,7 @@ class DesireHelper:
       self._k9_noo_move = True
       self._k9_noo_against = 0
       self._k9_yield_own, self._k9_yield_bad = ('L' if k9_avoid_remote == 'laneLeft' else 'R'), 0
+      self._k9_yield_lamp = False
       self._k9_avoid_own, self._k9_ret_again = True, False
     if k9_noo_remote and remote is None and k9_free(k9_noo_remote) and not self.tesla_auto_signals:
       self._k9_avoid_own = False
@@ -1193,6 +1195,7 @@ class DesireHelper:
       self._k9_noo_move = True          # 반대로 밀면 멈춤
       self._k9_noo_against = 0
       self._k9_yield_own, self._k9_yield_bad = ('L' if k9_yield_remote == 'laneLeft' else 'R'), 0
+      self._k9_yield_lamp = False
       if self.k9OvertakeLever > 0 and self.k9_lead_avoid.ret is not None and self.k9_lead_avoid.ret.get('phase') == 'going':
         # 답하지 않은 추월 알림이 떠 있었음: 비켜 주기를 추월로 세지 않게 알림을 거둠
         self.k9_lead_avoid.ret = self.k9_lead_avoid.pending = None
@@ -1732,8 +1735,10 @@ class DesireHelper:
                     self._k9_exit_used = True
                   if self._k9_exit_own:   # 선을 넘기 전에 옆에 차가 나타나면 멈춤(비켜 주기와 같은 멈춤)
                     self._k9_yield_own, self._k9_yield_bad, self._k9_avoid_own = "R", 0, False
+                    self._k9_yield_lamp = False
                 if self.k9ExitOnly and driver_enabled and not torque_applied:   # K9(12-26 교차검증): 깜빡이만으로 시작한 것도 선을 넘기 전에 옆에 차가 나타나면 멈춤
                   self._k9_yield_own, self._k9_yield_bad, self._k9_avoid_own = ("L" if blinker_state == BLINKER_LEFT else "R"), 0, False
+                  self._k9_yield_lamp = True      # 진욱님이 시작한 것: "차로를 옮깁니다" 알림은 띄우지 않음
 
         elif self.lane_change_state == LaneChangeState.laneChangeStarting:
           # A press before the car centre crossed the line re-lights this change's lamp and is ignored (never a second
@@ -1918,7 +1923,7 @@ class DesireHelper:
       k9_parts.append(f"K9CITY:PREP:{self._k9_prep_side}")   # 직진 경로인데 지금 차로가 경로에 안 맞아 미리 옮기는 중
     if self._k9_noo_alert():
       k9_parts.append(f"K9NOOP:{self.k9_noo.side}")   # 화면 예고용
-    elif self._k9_yield_own and self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+    elif self._k9_yield_own and not self._k9_yield_lamp and self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
       k9_parts.append(f"K9NOOP:{self._k9_yield_own}")  # 비켜 주기도 같은 알림
     if self.k9MergeYieldMode > 0 and self.k9_yield is not None and self.k9_yield.state:
       k9_parts.append(self.k9_yield.log())
