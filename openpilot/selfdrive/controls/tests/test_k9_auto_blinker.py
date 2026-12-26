@@ -344,6 +344,7 @@ def test_blinker_first_only_when_the_lamp_is_really_sent():
       return lambda *a, **k: 0
   for auto, park, nochange, want in ((1, 0, 1, (0, 1)), (1, 2, 0, (0, 0)), (1, 1, 0, (1, 1)), (2, 2, 0, (2, 1)), (2, 0, 0, (0, 0)), (0, 1, 1, (0, 1))):
     dh = DesireHelper()
+    dh.k9ExitOnly = False
     dh.params = P(K9AutoBlinker=auto, K9BlinkerParkOk=park, K9BlinkerNoLaneChange=nochange)
     dh.frame = 0
     for name in ("params_count", "_params_frame", "param_read_counter"):
@@ -412,6 +413,7 @@ def test_blinker_lane_change_param():
   for kw, want in ((dict(), 0), (dict(K9BlinkerLaneChange=2), 2), (dict(K9BlinkerLaneChange=1), 1), (dict(K9BlinkerLaneChange=1, K9OvertakeLever=1), 1),
                    (dict(K9BlinkerLaneChange=1, K9AutoBlinker=2, K9BlinkerParkOk=2), 0)):
     dh = DesireHelper()
+    dh.k9ExitOnly = False
     dh.params, dh.frame = P(**kw), 0
     dh._update_params_periodic()
     assert dh.k9BlinkerChange == want, kw

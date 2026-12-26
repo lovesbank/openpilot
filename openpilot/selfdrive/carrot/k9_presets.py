@@ -255,6 +255,12 @@ PRESETS = [
   (45, {"K9LowCenter": 2}),
   # 46: 2026-12-26 진욱님 "오른쪽 분기는 자동으로 들어가게 해, 깜빡이 안 넣어도"(로그 0000020d 순천IC·신대교차로: 나가는 차로를 실선으로 읽어 못 들어감)
   (46, {"K9ExitEarly": 3}),
+  # 47: 2026-12-26 진욱님 "분기 빠져나가는 것만 자동으로, 다른 건 모두 항목 지워버려, 내가 알아서 차선변경할게",
+  #     "분기 맨 오른쪽 차선으로 자동 유도하는 기능도 지워". 설정 화면에서도 지웠고, 코드도 이 값과 상관없이 끔(desire_helper _k9_exit_only)
+  (47, {"K9NooMode": 0, "K9LeadAvoidMode": 0, "K9OvertakeAccel": 0, "K9OvertakeFast": 0, "K9OvertakeLever": 0, "K9OvertakeColor": 0,
+        "K9PassLaneMin": 0, "K9MergeMode": 0, "K9MergeYieldMode": 0, "K9CityLanePrep": 0, "K9TurnLaneMode": 0, "K9AtcGapMode": 0,
+        "K9AtcLeftAuto": 0, "K9ExitHugMode": 0, "K9AtcTurnStartDist": 0, "K9AtcForkAuto": 0, "K9CenterPassMode": 0,
+        "K9AutoBlinker": 0, "K9BlinkerNoLaneChange": 0, "K9BlinkerLaneChange": 1}),
 ]
 
 

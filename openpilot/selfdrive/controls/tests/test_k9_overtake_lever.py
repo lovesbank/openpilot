@@ -142,6 +142,7 @@ def test_params_turn_auto_blinker_off():
     def get(self, k, *a, **kw): return None
   for lever, want in ((0, (1, 1)), (1, (0, 1))):
     dh = DesireHelper()
+    dh.k9ExitOnly = False
     dh.params, dh.frame = P(K9AutoBlinker=1, K9BlinkerParkOk=1, K9OvertakeLever=lever), 0
     dh._update_params_periodic()
     assert (dh.k9AutoBlinker, dh.k9BlinkerNoChange) == want and dh.k9OvertakeLever == lever

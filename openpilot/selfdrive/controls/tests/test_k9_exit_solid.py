@@ -29,7 +29,7 @@ def _obj(d, y, v, v_ego=17.0):
 
 def _run(n=6, raw=1, used=False, model_edge=5.0, mode=3, dist=95.0, edge=3.4, opened=True, lamp=R, atc="fork right", own=True, radar=None, obj=False, hold=0, blind=False,
          torque=0.0, v=17.0, **cs):
-  h = NS(k9ExitEarly=mode, atc_type=atc, k9_exit_open=opened, _k9_exit_solid_n=0, _k9_exit_far_n=0, _k9_exit_used=used, _k9_exit_far_gap=dh.DesireHelper._k9_exit_far_gap,
+  h = NS(k9ExitEarly=mode, atc_type=atc, k9_exit_open=opened, _k9_exit_solid_n=0, _k9_exit_far_n=0, _k9_exit_seen=False, _k9_exit_used=used, _k9_exit_far_gap=dh.DesireHelper._k9_exit_far_gap,
          _k9_exit_car=dh.DesireHelper._k9_exit_car)
   side = NS(lane_line_info_raw=raw, dist_to_edge=edge, side_object_detected=obj, bsd_hold_counter=hold)
   car = NS(rightBlindspot=blind, steeringPressed=torque != 0, steeringTorque=torque, vEgo=v, **cs)
@@ -171,6 +171,6 @@ def test_wired_in():
   assert 'self._k9_yield_own, self._k9_yield_bad, self._k9_avoid_own = "R", 0, False' in src
   assert "self._k9_two_exit_update(carrotMan, modeldata)" in src
   assert FORK_POINT_M == 180.0
-  assert src.index("self._update_atc_blinker(carrotMan") < src.index("self._k9_exit_used = False") < src.index("self._k9_exit_solid_ok(")
+  assert src.index("self._k9_exit_track(carrotMan, modeldata)") < src.index("self._update_atc_blinker(carrotMan") < src.index("self._k9_exit_solid_ok(")
   assert "self.atc_active = 2            # 스스로" in src
   assert "not (carstate.leftBlinker if target_left else carstate.rightBlinker) and float(" in src

@@ -399,17 +399,17 @@ class CarrotServ:
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     # K9: 고속도로·자동차전용도로 분기에서 ATC 차선변경을 시작하는 거리(m). 0이면 원래 값(제한속도별 160~350m).
     self.k9AtcForkStartDist = min(1500, max(0, self._get_int_param("K9AtcForkStartDist", 0)))
-    self.k9AtcTurnStartDist = min(1000, max(0, self._get_int_param("K9AtcTurnStartDist", 0)))
+    self.k9AtcTurnStartDist = 0      # K9(12-26 진욱님): 좌·우회전 전 차로는 직접 옮김(설정 항목 삭제)
     # K9: 분기 차선변경 시작 거리 자동 계산(카메라가 본 남은 차로 수 기준). 0 끔, 1 켬
-    self.k9AtcForkAuto = self._get_int_param("K9AtcForkAuto", 0)
+    self.k9AtcForkAuto = 0          # K9(12-26 진욱님): 멀리서 미리 옮기지 않으므로 없앰(설정 항목 삭제)
     # K9: 미리 차로 옮기기·진출 차선변경이 옆 차 때문에 대기할 때 틈 만들기. 0 끔, 1 판단만 기록, 2 감속 적용
-    self.k9AtcGapMode = self._get_int_param("K9AtcGapMode", 1)
+    self.k9AtcGapMode = 0      # K9(12-26 진욱님): 틈 만들려고 줄이기 없앰(설정 항목 삭제)
     self.k9ForkCancelHold = self._get_int_param("K9ForkCancelHold", 5)
     self.k9ExitMemMode = self._get_int_param("K9ExitMemMode", 1)
     self.k9TurnMemMode = self._get_int_param("K9TurnMemMode", 1)
-    self.k9MergeMode = self._get_int_param("K9MergeMode", 1)
+    self.k9MergeMode = 0      # K9(12-26 진욱님): 고속도로 합류 속도 맞추기 없앰(설정 항목 삭제)
     # K9(12-24 진욱님) 시내 회전 차로 미리 가기. 0 끔, 1 기록만, 2 적용
-    self.k9TurnLaneMode = self._get_int_param("K9TurnLaneMode", 1)
+    self.k9TurnLaneMode = 0      # K9(12-26 진욱님): 시내 회전 차로로 미리 가기 없앰(설정 항목 삭제)
     # K9(12-24) 카메라가 차선을 놓치면 알리고 속도를 조금 낮춤. 0 끔, 1 알림만, 2 알림 + 속도
     self.k9CamPoorMode = self._get_int_param("K9CamPoorMode", 1)
     # K9(12-23 진욱님) 길 기억: 커브 속도·정지선·터널·톨게이트(0 끔, 1 기록만, 2 적용), 내리막 미리 감속
