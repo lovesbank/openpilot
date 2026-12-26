@@ -118,6 +118,7 @@ def test_controlsd_uses_only_the_mark():
 # ---- 깜빡이만으로는 차로를 바꾸지 않음(K9BlinkerNoLaneChange): 차선변경 판단 전체를 돌려 확인 ----
 def _fsm(nochange=1, blinker=None, on=(20, 200), torque=0.0, torque_on=(60, 70), atc="none", cmd_at=None, autobl=0, lamp=None, n=260, **side_kw):
   h = DesireHelper()
+  h.k9ExitOnly = False      # 스스로 옮기는 원래 판단부 시험
   h._update_params_periodic = lambda: None
   h._process_sides = lambda *a: None
   h._check_desire_state = lambda *a: None
@@ -192,6 +193,7 @@ def test_own_lamp_seen_as_blinker_cannot_chain_lane_changes():
 # ---- 깜빡이 먼저 켜고 2초 본 뒤 옮김(추월·복귀·NOO·경로), 제한속도 80 도로 ----
 def _ov(limit=100, prompt="slow:laneLeft", autobl=1, motorway=None, onc_t=0.0, navi_cat=None, navi_age=1.0):
   dh = DesireHelper()
+  dh.k9ExitOnly = False
   dh.k9LeadAvoidMode, dh.k9OvertakeBusBlock, dh.k9AutoBlinker, dh.k9BlinkerNoChange = 4, 0, autobl, 1
   dh.k9Prompt, dh._k9_prompt_frames = prompt, int(8.0 / DT_MDL)
   dh._k9_onc_t = onc_t

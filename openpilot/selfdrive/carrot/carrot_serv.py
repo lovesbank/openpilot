@@ -1761,6 +1761,23 @@ class CarrotServ:
       self._k9_sig_hold = None
       return 250
 
+  def _k9_exit_slow(self, sm, x_turn_info, dist, v_ego_kph, controlled_access):
+    """K9(12-26 진욱님): 오른쪽 분기·나들목 400m 앞까지 80으로 미리 줄임. 고속도로·자동차전용도로의 맨 오른쪽 차로에서만. 속도 상한(km/h), 없으면 250."""
+    try:
+      from openpilot.selfdrive.carrot import k9_exit_assist as _k9x
+      if getattr(self, "_k9_slow", None) is None:
+        self._k9_slow, self._k9_slow_t = _k9x.ExitSlow(), time.monotonic()
+      now = time.monotonic()
+      dt, self._k9_slow_t = now - self._k9_slow_t, now
+      edge = None
+      md = sm['modelV2']
+      if sm.alive['modelV2'] and len(md.roadEdges) == 2 and len(md.roadEdgeStds) == 2 and len(md.roadEdges[1].y) and md.roadEdgeStds[1] <= 0.8:
+        edge = float(md.roadEdges[1].y[0])
+      return self._k9_slow.update(float(dist), float(v_ego_kph), edge, bool(sm['carState'].leftBlinker), bool(self.atc_paused), dt,
+                                  valid=bool(x_turn_info == 4 and controlled_access))
+    except Exception:
+      return 250
+
   def _k9_exit_mem_speed(self, side, dist_to_turn):
     """기억한 나들목이면 (목표 속도, 열리는 거리). 저장 자료는 5초에 한 번만 다시 읽는다(부하 없음)."""
     try:
@@ -2126,6 +2143,9 @@ class CarrotServ:
         # controller's response time on the confirmed approach to the taper.
         approach_dist -= max(0.0, v_ego_kph / 3.6) * RAMP_TAPER_LEAD_SEC
       atc_desired = min(atc_desired, self.calculate_current_speed(approach_dist, atc_speed, safe_sec, decel))
+
+    if check_steer:
+      atc_desired = min(atc_desired, self._k9_exit_slow(sm, x_turn_info, x_dist_to_turn, v_ego_kph, controlled_access))
 
     if check_steer and self._update_rotary_passed(sm, x_turn_info, x_dist_to_turn):
       atc_desired = 250

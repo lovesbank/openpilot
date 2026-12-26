@@ -261,6 +261,10 @@ PRESETS = [
         "K9PassLaneMin": 0, "K9MergeMode": 0, "K9MergeYieldMode": 0, "K9CityLanePrep": 0, "K9TurnLaneMode": 0, "K9AtcGapMode": 0,
         "K9AtcLeftAuto": 0, "K9ExitHugMode": 0, "K9AtcTurnStartDist": 0, "K9AtcForkAuto": 0, "K9CenterPassMode": 0,
         "K9AutoBlinker": 0, "K9BlinkerNoLaneChange": 0, "K9BlinkerLaneChange": 1}),
+  # 48: 2026-12-26 밤 진욱님 "자동추월기능은 남겨놔 자동복귀하고": 추월·복귀만 묶음 69 때 값으로 되살림
+  #     (왼쪽 깜빡이를 켜면 추월, 오른쪽 깜빡이를 켜면 복귀. 12-25에 정하신 방식)
+  (48, {"K9LeadAvoidMode": 4, "K9OvertakeAccel": 80, "K9OvertakeFast": 1, "K9OvertakeLever": 1, "K9OvertakeBusBlock": 1,
+        "K9BlinkerNoLaneChange": 1}),
 ]
 
 

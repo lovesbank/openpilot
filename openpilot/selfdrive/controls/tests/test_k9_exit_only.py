@@ -10,14 +10,15 @@ S = log.LaneChangeState
 SHUT, LANE = 1.8, 5.4          # 차 가운데~도로 끝: 갓길뿐 / 옆에 한 차로
 
 
-@pytest.fixture
-def drive(monkeypatch):
+@pytest.fixture(params=[0, 4], ids=['추월끔', '추월켬'])
+def drive(monkeypatch, request):
   monkeypatch.setattr(dh, 'Params', lambda: NS(get_int=lambda k: 4, get_bool=lambda k: False, get_float=lambda k: 0.0, get=lambda k, *a, **kw: None))
   monkeypatch.setattr(dh, 'CommandReader', lambda *a, **kw: NS(read=lambda **kw: None))
   monkeypatch.setattr(dh, 'read_json', lambda *a: {})
   h = dh.DesireHelper()
   h._update_params_periodic = lambda: None
   h._check_desire_state = lambda *a: None
+  h.k9LeadAvoidMode, h.k9OvertakeLever, h.k9OvertakeBusBlock = request.param, int(request.param > 0), 0
   h._k9_exit_only()
   h.k9ExitEarly, h.k9ForkLateCut, h.laneLineCheck, h.laneChangeNeedTorque = 3, 40, 2, 0
   cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=20.0, tbtRearInputsAvailable=True, tbtRightRearBlocked=False, leftLaneLine=11, rightLaneLine=11)
@@ -176,8 +177,12 @@ def test_left_blinker_opts_out_of_the_right_exit(drive):
 
 def test_everything_else_is_forced_off_whatever_is_stored(drive):
   h = drive.h
-  assert not any((h.k9NooMode, h.k9LeadAvoidMode, h.k9MergeMode, h.k9MergeYieldMode, h.k9CityLanePrep, h.k9AtcLeftAuto, h.k9ExitHugMode,
-                  h.k9CenterPassMode, h.k9PassLaneMin, h.k9OvertakeLever, h.k9OvertakeFast, h.k9BlinkerNoChange))
+  off = ('k9NooMode', 'k9MergeMode', 'k9MergeYieldMode', 'k9CityLanePrep', 'k9AtcLeftAuto', 'k9ExitHugMode', 'k9CenterPassMode', 'k9PassLaneMin')
+  kept = ('k9LeadAvoidMode', 'k9OvertakeAccel', 'k9OvertakeFast', 'k9OvertakeLever', 'k9OvertakeBusBlock')
+  for k in off + kept:
+    setattr(h, k, 4)
+  h._k9_exit_only()
+  assert not any(getattr(h, k) for k in off) and all(getattr(h, k) == (1 if k == 'k9OvertakeLever' else 4) for k in kept)      # 추월·복귀는 남김(12-26 밤)
 
 
 def test_params_path_calls_it(monkeypatch):
@@ -189,7 +194,7 @@ def test_params_path_calls_it(monkeypatch):
   h = dh.DesireHelper()
   h.params, h.frame = P(), 0
   h._update_params_periodic()
-  assert h.k9NooMode == h.k9LeadAvoidMode == h.k9CenterPassMode == h.k9BlinkerNoChange == 0 and h.k9BlinkerChange == 1
+  assert h.k9NooMode == h.k9CenterPassMode == 0 and h.k9LeadAvoidMode == 2 and h.k9BlinkerChange == 1
 
 
 @pytest.mark.parametrize('kind', ['fork right', 'fork left', 'atc left', 'atc right', 'none'])
@@ -278,3 +283,114 @@ def test_distance_glitch_does_not_allow_a_second_start(drive, glitch):
   drive.step(30, prob=0.0)
   drive.road(5.2)
   assert drive.h._k9_exit_used and not _started(drive.step(60, prob=0.0))
+
+
+# ---- 12-26 밤 "자동추월기능은 남겨놔 자동복귀하고": 왼쪽 깜빡이 = 추월, 오른쪽 깜빡이 = 복귀 ----
+def _overtake(drive, prompt, left=None, frames=200, blind=False):
+  h = drive.h
+  h.k9LeadAvoidMode, h.k9OvertakeLever, h.k9OvertakeFast, h.k9OvertakeBusBlock = 4, 1, 1, 0
+  h._k9_exit_only()
+  drive.nav.nRoadLimitSpeed = 110
+  drive.cs.vEgo = 25.0
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 0       # 실차 점선 값(로그 0000020b)
+  drive.road(8.0, right_lane=True)
+  drive.step(60)
+  h.k9Prompt = prompt
+  if left is not None:
+    drive.cs.leftBlinker, drive.cs.rightBlinker = left, not left
+  drive.cs.leftBlindspot = drive.cs.rightBlindspot = blind
+  out = []
+  for _ in range(frames):
+    h.k9Prompt, h._k9_prompt_frames = prompt, 20
+    out += drive.step(1)
+  return out
+
+
+def test_overtake_and_return_do_not_start_without_blinker(drive):
+  assert not _started(_overtake(drive, 'slow:laneLeft'))
+  assert not _started(_overtake(drive, 'return:laneRight'))
+
+
+def test_left_blinker_starts_the_overtake(drive):
+  out = _overtake(drive, 'slow:laneLeft', left=True)
+  assert _started(out) and drive.h.lane_change_direction != log.LaneChangeDirection.right
+
+
+def test_right_blinker_starts_the_return(drive):
+  assert _started(_overtake(drive, 'return:laneRight', left=False))
+
+
+@pytest.mark.parametrize('prompt,left', [('slow:laneLeft', True), ('return:laneRight', False)])
+def test_overtake_waits_for_a_car_beside(drive, prompt, left):
+  assert not _started(_overtake(drive, prompt, left=left, blind=True))
+
+
+def test_never_dodges_a_stopped_car_by_itself(drive):
+  assert not _started(_overtake(drive, 'stopped:laneLeft', frames=400))
+
+
+def test_blinker_without_a_slow_lead_is_a_plain_lane_change(drive):
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever = 4, 1
+  drive.h._k9_exit_only()
+  drive.road(8.0, right_lane=True)
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 10
+  drive.step(60)
+  drive.cs.leftBlinker = True
+  assert _started(drive.step(20))
+
+
+@pytest.mark.parametrize('mode', [3, 4])
+def test_a_stored_lever_setting_of_zero_still_needs_a_blinker(drive, mode):
+  h = drive.h
+  h.k9LeadAvoidMode, h.k9OvertakeLever = mode, 0
+  h._k9_exit_only()
+  assert h.k9OvertakeLever == 1
+  h._k9_exit_only = lambda: None
+  drive.nav.nRoadLimitSpeed, drive.cs.vEgo = 110, 25.0
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 0
+  drive.road(8.0, right_lane=True)
+  drive.step(60)
+  out = []
+  for _ in range(400):
+    h.k9Prompt, h._k9_prompt_frames = 'slow:laneLeft', 20
+    out += drive.step(1)
+  assert not _started(out)
+
+
+@pytest.mark.parametrize('left', [True, False])
+def test_held_blinker_changes_lane_even_behind_a_same_speed_car(drive, left):
+  """교차검증(12-26): 제한 110에서 옆 차로 30m 앞에 같은 속도 차가 있으면 깜빡이를 켜도 끝없이 안 옮기던 것."""
+  lead = dict(status=True, dRel=30.0, vRel=0.0, vLead=27.8, yRel=3.6 if left else -3.6, modelProb=0.0)
+  setattr(drive.radar, 'leadLeft' if left else 'leadRight', lead)
+  drive.nav.nRoadLimitSpeed, drive.cs.vEgo = 110, 27.8
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 0
+  drive.road(8.0, right_lane=True)
+  drive.step(60)
+  if not left and drive.h.k9LeadAvoidMode:
+    drive.h.k9_lead_avoid.ret = dict(dir='laneLeft', phase='passing', gap=-80.0, wait=0.0, moved=False, t=0.0)
+  drive.cs.leftBlinker, drive.cs.rightBlinker = left, not left
+  assert _started(drive.step(90))
+
+
+def test_right_blinker_with_a_pending_return_still_enters_the_exit(drive):
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 11
+  _fork(drive)
+  drive.h._k9_return_wait = type(drive.h)._k9_return_wait.__get__(drive.h)
+  drive.h.k9_lead_avoid.ret = dict(dir='laneLeft', phase='passing', gap=-80.0, wait=0.0, moved=False, t=0.0)
+  drive.cs.rightBlinker = True
+  assert _enter(drive)
+
+
+@pytest.mark.parametrize('left', [True, False])
+@pytest.mark.parametrize('blind', [True, False])
+def test_blinker_change_stops_when_a_car_appears_before_the_line(drive, left, blind):
+  drive.road(8.0, right_lane=True)
+  drive.cs.leftLaneLine = drive.cs.rightLaneLine = 0
+  drive.step(60)
+  drive.cs.leftBlinker, drive.cs.rightBlinker = left, not left
+  out = []
+  while not _started(out):
+    out = drive.step(1)
+    assert drive.now < 40
+  setattr(drive.cs, 'leftBlindspot' if left else 'rightBlindspot', blind)
+  assert (drive.step(15)[-1][0] != S.laneChangeStarting) == blind
