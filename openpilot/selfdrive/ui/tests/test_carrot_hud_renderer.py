@@ -1076,7 +1076,7 @@ def test_k9_lane_guide_paints_one_yellow_lane_only_for_city_turns(hud_module, mo
 
   first, last = lane(400, [2, 8, 40], [0, 8, 8]), lane(1000, [2, 8, 40], [2, 0, 0])
   hidden = lane(0, [], [], visible=False)
-  yellow = module.rl.Color(255, 205, 30, 235)
+  yellow, green = module.rl.Color(255, 205, 30, 235), module.rl.Color(125, 225, 145, 195)
 
   def draw(info, cur):
     now[0] += 0.2
@@ -1087,7 +1087,9 @@ def test_k9_lane_guide_paints_one_yellow_lane_only_for_city_turns(hud_module, mo
     return [i for i, c in enumerate(boxes[1:]) if c == yellow]
 
   assert draw(1, first) == [1]          # 좌회전 전용 1차로를 피함
+  assert boxes[1:] == [module.rl.Color(105, 112, 125, 165), yellow, green]      # 못 가는 차로 회색, 최선 노랑, 나머지 갈 수 있는 차로 녹색
   assert draw(1, hidden) == [1]         # 가까운 그림이 숨어 있어도 1500m 앞부터 보여 줌
   assert draw(4, first) == []           # 고속도로 분기는 지금 그대로
+  assert green not in boxes
   assert len(boxes) == 4
   assert draw(4, hidden) == [] and not boxes

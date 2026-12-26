@@ -1511,7 +1511,8 @@ class HudRenderer(Widget):
       # Availability carries direction bits; recommendation is a separate flag.
       is_available = (turn_code is not None and 0 < turn_code <= 0x3f and
                       0 < avail_val <= 0x3f and not avail_val & ~turn_code)
-      if is_available and 0 <= etc_val <= 0xff and etc_val & 0x80:
+      # K9(12-27 진욱님 "녹색은 녹색대로, 그 녹색 차로 중 최선을 노란색으로"): 노란 차로를 보여 주는 동안 갈 수 있는 차로는 모두 녹색
+      if is_available and (k9_yellow is not None or (0 <= etc_val <= 0xff and etc_val & 0x80)):
         fill = rl.Color(125, 225, 145, 195)  # Recommended lane
         outline = rl.Color(90, 230, 120, 240)
         arrow_color = rl.WHITE
