@@ -292,6 +292,7 @@ def _overtake(drive, prompt, left=None, frames=200, blind=False):
   h._k9_exit_only()
   drive.nav.nRoadLimitSpeed = 110
   drive.cs.vEgo = 25.0
+  drive.nav.xTurnInfo, drive.nav.vTurnSpeed, drive.cs.vCruise = -1, 0, 100.0
   drive.cs.leftLaneLine = drive.cs.rightLaneLine = 0       # 실차 점선 값(로그 0000020b)
   drive.road(8.0, right_lane=True)
   drive.step(60)
@@ -302,13 +303,86 @@ def _overtake(drive, prompt, left=None, frames=200, blind=False):
   out = []
   for _ in range(frames):
     h.k9Prompt, h._k9_prompt_frames = prompt, 20
+    if prompt.startswith('return:') and h.lane_change_state == S.off:      # 추월을 마치고 복귀를 묻는 중
+      h.k9_lead_avoid.ret = dict(dir='laneLeft', phase='returning', gap=-90.0, vlead=20.0, wait=0.0, moved=False, t=5.0)
+      h.k9_lead_avoid.pending, h.k9_lead_avoid.pending_t = 'laneRight', 0.0
     out += drive.step(1)
   return out
 
 
-def test_overtake_and_return_do_not_start_without_blinker(drive):
-  assert not _started(_overtake(drive, 'slow:laneLeft'))
-  assert not _started(_overtake(drive, 'return:laneRight'))
+def test_overtake_does_not_start_without_blinker(drive):
+  assert not _started(_overtake(drive, 'slow:laneLeft', frames=400))
+
+
+def test_return_starts_by_itself_after_five_seconds(drive):
+  assert not _started(_overtake(drive, 'return:laneRight', frames=95))
+  assert _started(_overtake(drive, 'return:laneRight', frames=130)) and 'K9NOOP:R' in drive.h.desireLog
+
+
+def _marks(drive, color, n, **road):
+  drive.nav.nRoadLimitSpeed, drive.cs.vEgo = road.get('limit', 80), road.get('v', 25.0)
+  drive.nav.xTurnInfo, drive.nav.vTurnSpeed, drive.cs.vCruise = -1, 0, 100.0
+  drive.cs.leftLaneLine = road.get('line', 1)
+  drive.road(8.0, right_lane=True)
+  drive.color = color
+  for _ in range(n):
+    ns = int((drive.now + 0.05) * 1e9)
+    drive.h.k9_color.marks = {'left': {'type': ('solid', ns + 10 ** 9), 'color': (color, ns + 10 ** 9)}} if color else None
+    drive.step(1)
+
+
+def _lamp(drive, color, n=100, **road):
+  drive.cs.leftBlinker = True
+  out = []
+  for _ in range(n):
+    ns = int((drive.now + 0.05) * 1e9)
+    drive.h.k9_color.marks = {'left': {'type': ('solid', ns + 10 ** 9), 'color': (color, ns + 10 ** 9)}} if color else None
+    out += drive.step(1)
+  return out
+
+
+@pytest.mark.parametrize('color,road,want', [
+  ('white', dict(limit=80), True),                # 80 국도, 흰 실선
+  ('white', dict(limit=110), True),               # 고속도로, 흰 실선
+  (None, dict(limit=110), True),                  # 고속도로: 색을 못 읽어도
+  (None, dict(limit=80), False),                  # 국도에서 색을 모르면 안 함
+  ('yellow', dict(limit=80), False),              # 노란 중앙선
+  ('yellow', dict(limit=110), False),
+  ('yellow', dict(limit=80, line=0), False),      # 점선으로 읽혀도 노랑이면 안 함
+  ('white', dict(limit=60), False),               # 80 미만
+])
+def test_left_blinker_crosses_a_white_solid_line(drive, color, road, want):
+  """12-27 진욱님 "고속도로나 80이상도로 실선이어도 추월해"."""
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever = 4, 1
+  drive.h._k9_exit_only()
+  _marks(drive, color, 90, **road)
+  assert not _started(drive.step(5)) and 'K9AV:ERR' not in drive.h.k9AvoidLog
+  assert _started(_lamp(drive, color)) == want
+
+
+def test_solid_line_is_not_crossed_after_yellow_was_seen(drive):
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever = 4, 1
+  drive.h._k9_exit_only()
+  _marks(drive, 'yellow', 40)
+  _marks(drive, 'white', 60)
+  assert not _started(_lamp(drive, 'white', 60))
+
+
+def test_solid_line_needs_a_lane_a_clear_side_and_no_tunnel(drive):
+  h = drive.h
+  h.k9LeadAvoidMode, h.k9OvertakeLever = 4, 1
+  h._k9_exit_only()
+  _marks(drive, 'white', 90)
+  drive.cs.leftBlindspot = True
+  assert not _started(_lamp(drive, 'white'))
+  drive.cs.leftBlindspot = drive.cs.leftBlinker = False
+  _marks(drive, 'white', 90)
+  drive.nav.k9Tunnel = True
+  assert not _started(_lamp(drive, 'white'))
+  drive.nav.k9Tunnel = drive.cs.leftBlinker = False
+  drive.road(8.0, left=False, right_lane=True)             # 왼쪽은 중앙분리대
+  drive.step(90)
+  assert not _started(_lamp(drive, 'white'))
 
 
 def test_left_blinker_starts_the_overtake(drive):
@@ -395,3 +469,46 @@ def test_blinker_change_stops_when_a_car_appears_before_the_line(drive, left, bl
     assert drive.now < 40
   setattr(drive.cs, 'leftBlindspot' if left else 'rightBlindspot', blind)
   assert (drive.step(15)[-1][0] != S.laneChangeStarting) == blind and 'K9NOOP' not in drive.h.desireLog
+
+
+def _count_starts(drive, color, sec):
+  """차선 변경이 끝나도록 모델 확률을 내려 주며 시작 횟수를 셈."""
+  n, prev, t_on = 0, None, 0
+  for _ in range(int(sec / 0.05)):
+    ns = int((drive.now + 0.05) * 1e9)
+    drive.h.k9_color.marks = {'left': {'type': ('solid', ns + 10 ** 9), 'color': (color, ns + 10 ** 9)}}
+    st = drive.step(1, prob=0.0 if t_on > 20 else 0.5)[0][0]
+    t_on = t_on + 1 if st in (S.laneChangeStarting, S.laneChangeFinishing) else 0
+    n += st == S.laneChangeStarting and prev != S.laneChangeStarting
+    prev = st
+  return n
+
+
+def test_one_blinker_crosses_only_one_solid_line(drive):
+  """재생(12-27, 0000020b 2964초): 실선에서 깜빡이 한 번에 두 차로를 잇따라 옮기려던 것."""
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever = 4, 1
+  drive.h._k9_exit_only()
+  _marks(drive, 'white', 90, limit=110)
+  drive.cs.leftBlinker = True
+  assert _count_starts(drive, 'white', 20.0) == 1
+  drive.cs.leftBlinker = False
+  _count_starts(drive, 'white', 2.0)
+  drive.cs.leftBlinker = True
+  assert _count_starts(drive, 'white', 6.0) == 1       # 껐다 켜면 다시
+
+
+def test_overtake_request_on_a_solid_line_starts_at_once(drive):
+  """재생(12-27): 추월 요청이 실선에서 시작되지 못해 알림이 0.5초마다 되풀이되던 것."""
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever, drive.h.k9OvertakeBusBlock = 4, 1, 0
+  drive.h._k9_exit_only()
+  drive.radar.leadOne = dict(status=True, dRel=90.0, vRel=-5.0, vLead=20.0, modelProb=0.95, radar=True, radarTrackId=3)
+  _marks(drive, 'white', 90, limit=110)
+  assert _started(_lamp(drive, 'white', 40)) and drive.h.k9_lead_avoid.ret['phase'] == 'going'
+
+
+def test_solid_line_into_a_bus_lane_needs_the_wheel(drive, monkeypatch):
+  drive.h.k9LeadAvoidMode, drive.h.k9OvertakeLever, drive.h.k9OvertakeBusBlock = 4, 1, 1
+  drive.h._k9_exit_only()
+  monkeypatch.setattr(dh, 'k9_navi_side_bus', lambda lane, left: left)
+  _marks(drive, 'white', 90, limit=110)
+  assert not _started(_lamp(drive, 'white'))

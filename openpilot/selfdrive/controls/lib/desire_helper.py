@@ -27,11 +27,13 @@ from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_cle
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
 from openpilot.selfdrive.controls.lib.desire_lib.k9_passed_car import HandCross, PassedCar
-from openpilot.selfdrive.controls.lib.desire_lib.k9_return_rule import ReturnFront, front_car, set_speed_ms
+from openpilot.selfdrive.controls.lib.desire_lib.k9_return_rule import SlowRight, ReturnFront, front_car, set_speed_ms
 from openpilot.selfdrive.controls.lib.desire_lib.lead_avoid import LeadAvoidJudge, AvoidConfig, AvoidInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.exit_hug import ExitHug  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_lane_keep import RampCenter, TruckShift  # K9(12-23)
+from openpilot.selfdrive.controls.lib.desire_lib.k9_left_mark import LeftMark
+from openpilot.selfdrive.carrot.lane_type import marking as k9_marking
 from openpilot.selfdrive.controls.lib.desire_lib.k9_color_road import ColorRoad  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_merge import MergeAssist  # K9
 from openpilot.selfdrive.controls.lib.desire_lib.k9_merge_yield import CamPoor, MergeYield  # K9(12-24)
@@ -163,6 +165,10 @@ def k9_navi_lane_prep(lane):
 
 K9_ASK_HIDE_S = 3.0      # 추월할 이유가 이만큼 이어서 없으면 안내를 감춤(값이 흔들려도 깜박이지 않게)
 K9_ASK_FORGET_S = 20.0   # 이만큼 없으면 잊음(그 전에 다시 생기면 이어서 보여 줌)
+K9_RET_AUTO_S = 5.0          # 복귀 안내가 뜬 뒤 깜빡이가 없으면 이만큼 뒤 스스로(12-27 진욱님)
+K9_RET_ASK_MAX_S = 12.0      # 그때 오른쪽이 안 비면 여기까지 기다렸다가 거두고, 10초 뒤 다시 살핌
+K9_RET_AUTO_MIN_V = 50 / 3.6 # 이보다 느리면(정체·신호) 스스로 복귀하지 않음
+K9_FAST_KPH = 12.0           # 앞차가 이만큼 느리면 따라붙기 전에 미리 추월을 권함(전 20)
 
 
 class DesireHelper:
@@ -338,6 +344,13 @@ class DesireHelper:
     # K9(12-23) 분리대 있는 80 국도 추월: 차선 색으로 판단해 기록만(차는 움직이지 않음). 색 자료는 modeld가 넣어 줌
     self.k9OvertakeColor = 0
     self.k9_color = ColorRoad()
+    self.k9_left_mark = LeftMark()
+    self._k9_left_solid_ok = False     # 왼쪽 깜빡이만으로 실선을 넘어도 되는 곳인지(12-27 진욱님)
+    self._k9_over_road = False         # 추월하는 도로인지(고속도로 + 왼쪽 선이 흰색인 80 이상 도로)
+    self._k9_ret_ask_t = 0.0           # 복귀 안내가 뜬 시간
+    self._k9_ret_push_t = 0.0
+    self._k9_slow_right = SlowRight()
+    self._k9_ret_auto_ok = False       # 깜빡이 없이 스스로 돌아가도 되는 상황인지
     self._k9_color_judge = LeadAvoidJudge(AvoidConfig(mode=1))
     self._k9_color_radar = None
     self._k9_color_go = 0        # '여기서 추월했을 것' 기록을 남길 남은 주기
@@ -1203,6 +1216,14 @@ class DesireHelper:
         self._k9_prompt_frames = self._k9_avoid_wait = 0
     self._k9_cam_update(carstate, carrotMan, modeldata, lateral_active)
     self._k9_prep_type = self._k9_city_lane_prep(carrotMan, v_ego)
+    try:      # K9(12-27): 왼쪽 선 색. 추월 판단이 쉬는 동안에도 노란 중앙선은 알아 둠
+      if self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+        if self.crossing.since >= 0.0:
+          self.k9_left_mark.reset()    # 선을 넘음: 왼쪽 선이 다른 선으로 바뀜(넘기 전에 멈춘 것은 기억을 지우지 않음)
+      else:
+        self.k9_left_mark.update(DT_MDL, k9_marking.current(self.k9_color.marks, 'left', int(time.monotonic() * 1e9))[1])
+    except Exception:
+      self.k9_left_mark.reset()
     self._k9_exit_track(carrotMan, modeldata)      # 분기 안내가 끝나면 다음 분기에서 다시 쓸 수 있게 여기서 지움(차선변경 판단이 꺼진 동안에도)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # K9(12-22 진욱님 "깜빡이 넣으면 차선 자동변경하는 거 삭제"): 같은 쪽 깜빡이가 켜져 있어도 차가 스스로 하는 차로 변경은
@@ -1555,7 +1576,10 @@ class DesireHelper:
             # A new lane can trigger ATC, but must pass the current LaneLineCheck policy.
             atc_geometry_release = atc_lane_change_only and auto_lane_change_trigger and side.lane_change_available_geom
             atc_line_release = ((atc_driver_confirm or atc_geometry_release) and side_clear_without_line) or \
-                               ((self._k9_city_solid or self._k9_exit_solid) and side_clear_without_line)
+                               ((self._k9_city_solid or self._k9_exit_solid) and side_clear_without_line) or \
+                               (self._k9_left_solid_ok and bool(carstate.leftBlinker and not carstate.rightBlinker) and blinker_state == BLINKER_LEFT and
+                                (driver_enabled or self.carrot_lane_change_count > 0) and not self.next_lane_change and   # 깜빡이 한 번에 한 차로
+                                side.lane_available and side_clear_without_line)
             # A fresh opening can also admit a repeat after a confirmed crossing. Keep
             # dashed confirmation separate and never count a remote command as an opening.
             atc_repeat_ready = atc_dashed_ready or (
@@ -1707,6 +1731,8 @@ class DesireHelper:
                 # 추월·합류를 기다리는 중이면 핸들을 밀라고 하지 않음(앞 간격 확인을 건너뛰게 됨)
                 self._k9_why_push = not (self._k9_lever_wait or (blinker_state == BLINKER_RIGHT and self._k9_return_wait()) or self.k9_merge.state or self._k9_merge_lamp or
                                          (self._k9_prompt_frames > 0 and str(self.k9Prompt).startswith("slow:")))
+              if can_start and blinker_state == BLINKER_LEFT and self.k9_left_mark.yellow and not torque_applied:
+                can_start = False     # K9(12-27): 왼쪽 선이 노란 중앙선이면 깜빡이만으로는 넘지 않음
               if can_start and self._k9_onc_latch and not torque_applied:
                 can_start = False
                 self._k9_onc_block = True
@@ -1902,6 +1928,8 @@ class DesireHelper:
       pass
     if self._k9_prompt_frames > 0 and not (self._k9_ask and self._k9_ask_t >= 8.0):
       k9_parts.append(f"K9AV:PROMPT:{self.k9Prompt}")
+      if str(self.k9Prompt).startswith(("return:", "cancel:")):
+        k9_parts.append(f"K9RT:{max(0, math.ceil(K9_RET_AUTO_S - self._k9_ret_ask_t))}")   # 화면의 '몇 초 뒤 스스로 복귀'
     else:
       if self._k9_ask and self._k9_ask_bad < K9_ASK_HIDE_S:
         k9_parts.append("K9AV:ASK:slow:laneLeft")
@@ -2052,9 +2080,11 @@ class DesireHelper:
       why = "ONC"
     elif not (side.lane_available or side.edge_available):
       why = "NOLANE"
+    elif left and self.k9_left_mark.yellow:
+      why = "YELLOW"
     elif not side.lane_change_available_geom:
       why = "SOLID"
-    elif side.lane_line_info_raw // 10 == 2:
+    elif side.lane_line_info_raw // 10 == 2 or (left and self.k9_left_mark.yellow):
       why = "YELLOW"                              # 노란 선(중앙선일 수 있음): 밀라고 하지 않음
     elif not (side.lane_line_info_raw == 0 or side.lane_line_info_mod in (0, 5)):
       why = "SOLID"
@@ -2388,6 +2418,7 @@ class DesireHelper:
       self._k9_bl_pre, self._k9_bl_pre_hold = BLINKER_NONE, 0
     try:
       p = self.k9Prompt if self._k9_prompt_frames > 0 else ""
+      self._k9_ret_ask_t = self._k9_ret_ask_t + DT_MDL if p.startswith(("return:", "cancel:")) and lateral_active else 0.0
       # K9(12-19): 모드 4는 느린 앞차 추월(slow:), 추월 뒤 복귀(return:), 추월 취소(cancel:)도 같은 안전 확인 뒤 스스로 실행
       kinds = ("stopped:",) if self.k9LeadAvoidMode < 4 else ("stopped:", "slow:", "return:", "cancel:")
       if self.k9ExitOnly:              # K9(12-26 진욱님): 멈춘 차 앞에서 스스로 옮기지 않음(알림은 뜨고, 깜빡이를 켜면 옮김)
@@ -2425,13 +2456,14 @@ class DesireHelper:
         return None
       # K9(12-22 진욱님): 제한속도 80 도로까지(80~99는 고속도로·자동차전용도로만)
       # 추월 뒤 오른쪽으로 돌아오는 것은 도로 종류와 상관없이 허용(도중에 도로 정보가 끊겨도 추월 차로에 남지 않게)
-      highway = self._k9_overtake_road(carstate, carrotMan) or (p.startswith(("return:", "cancel:")) and not left)
+      highway = self._k9_overtake_road(carstate, carrotMan) or (self._k9_over_road and p.startswith("slow:")) or (p.startswith(("return:", "cancel:")) and not left)
       bsd = bool((carstate.leftBlindspot if left else carstate.rightBlindspot) or self.k9_passed_block[0 if left else 1])
       if p.startswith(("return:", "cancel:")) and not left:   # K9(12-25): 스스로 2차로로 돌아갈 때는 더 엄한 간격, 앞차 확인
         bsd = bsd or self.k9_ret_rear or (p.startswith("return:") and self.k9_ret_stay and not self._k9_exit_right)
       k9_radar = without_fixed(radarState, carstate.vEgo)   # K9(12-25): 옆을 스치는 가드레일을 옆 차로 보지 않음
-      ok = (highway and int(side.lane_line_info_raw) == 0 and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
-            side.lane_available and side.lane_change_available and not bsd and side.bsd_hold_counter == 0 and
+      solid = bool(left and k9_own_lamp and p.startswith("slow:") and self._k9_left_solid_ok)    # 직접 켠 왼쪽 깜빡이: 흰 실선도 넘음
+      ok = (highway and (int(side.lane_line_info_raw) == 0 or solid) and side.lane_exist_count.counter >= int(1.0 / DT_MDL) and
+            side.lane_available and (side.lane_change_available or solid) and not (left and self.k9_left_mark.yellow) and not bsd and side.bsd_hold_counter == 0 and
             not side.side_object_detected and target_front_clear(k9_radar, left=left) and
             # K9(12-22): 추월·복귀·취소는 옮길 차로 앞 간격을 더 엄하게(25m·1.2초, 도달 5초, 뒤 25m). 정지 차량 회피는 급하므로 원래 기준
             (p.startswith("stopped:") or target_gap_clear(k9_radar, getattr(self, "_k9_model", None), carstate.vEgo, left)) and
@@ -2444,9 +2476,21 @@ class DesireHelper:
       # K9(12-25 진욱님 "추월 문구 뜨면 내가 확인하고 깜빡이 넣는 것이니 바로 차선 바꿔"): 직접 켠 깜빡이는 0.5초만 확인(전 1초)
       need = 0.5 if (confirm and p.startswith("slow:")) else 1.0
       # K9(12-25 진욱님 "자동복귀도 깜박이넣어야들어가게"): 추월 뒤 복귀·추월 취소도 오른쪽 깜빡이를 켜야만 옮김. 알림은 그대로 뜸
-      if self.k9OvertakeLever > 0 and not left and p.startswith(("return:", "cancel:")) and (not confirm or self._k9_ret_latch):
-        self._k9_avoid_wait = 0
-        return None
+      # K9(12-27 진욱님 "복귀 5초 전에 깜빡이 켜고 복귀하세요 문구, 반응 없으면 5초 뒤 오른쪽 차로 보고 자동복귀"): 위 규칙을 바꿈.
+      # 깜빡이를 켜면 바로, 안 켜면 안내 5초 뒤 안전 확인이 1초 이어질 때 스스로. 옆이 안 비면 12초까지 기다렸다가 10초 쉬고 다시 안내
+      if self.k9OvertakeLever > 0 and not left and p.startswith(("return:", "cancel:")):
+        if self._k9_ret_latch:
+          self._k9_avoid_wait = 0
+          return None
+        if not confirm:
+          if (carstate.vEgo < K9_RET_AUTO_MIN_V or getattr(carstate, "brakePressed", False) or not self._k9_ret_auto_ok or
+              (self.k9_ret_stay and not self._k9_exit_right)):
+            self._k9_avoid_wait = 0
+          if K9_RET_AUTO_S - 1.0 < self._k9_ret_ask_t < K9_RET_ASK_MAX_S:
+            self._k9_prompt_frames = max(self._k9_prompt_frames, int(1.0 / DT_MDL))
+            self.k9_lead_avoid.pending_t = min(self.k9_lead_avoid.pending_t, 5.0)
+          if self._k9_ret_ask_t < K9_RET_AUTO_S:
+            return None
       if self.k9AutoBlinker > 0:
         # K9(12-22 진욱님 "일단 켜고 상황을 보고 추월", "2초"): 안전해 보이는 동안 깜빡이를 먼저 켜고, 추월·복귀는 2초(정지 차량 회피·
         # 추월 취소는 1초) 계속 안전하면 옮김. 중간에 안전하지 않게 되면 깜빡이를 끄고 처음부터. 알림만 띄우고 5초 기다리던 것을 대신함
@@ -3035,9 +3079,12 @@ class DesireHelper:
       return
     left, right = bool(carstate.leftBlinker), bool(carstate.rightBlinker)
     asking = str(self.k9Prompt).startswith(("return:", "cancel:"))
-    if left and not right and ret['phase'] == 'returning':     # 복귀 안내 중에 왼쪽 깜빡이: 또 추월하려는 것
-      ret.update(phase='passing', wait=0.0, moved=False)
-      judge.pending = None
+    push = bool(asking and self._k9_prompt_frames > 0 and carstate.steeringPressed and carstate.steeringTorque > 0)
+    self._k9_ret_push_t = self._k9_ret_push_t + DT_MDL if push else 0.0
+    if (left and not right and ret['phase'] == 'returning') or self._k9_ret_push_t >= 0.3 - 1e-6:
+      # 복귀 안내 중에 왼쪽 깜빡이를 켜거나 핸들을 왼쪽으로 밂: 이 추월의 복귀는 하지 않음(12-27, 전에는 곧바로 다시 물었음)
+      judge.ret = judge.pending = judge.saved = None
+      self._k9_ret_push_t = 0.0
       if asking:
         self._k9_prompt_frames = 0
     elif right and not left:
@@ -3176,7 +3223,8 @@ class DesireHelper:
       self._k9_avoid_dir = 'laneLeft' if self.lane_change_direction == LaneChangeDirection.left else 'laneRight'
     judge = self.k9_lead_avoid
     judge.cfg.mode = int(self.k9LeadAvoidMode)
-    judge.cfg.fast_margin = 20 / 3.6 if self.k9OvertakeFast > 0 and self.k9LeadAvoidMode >= 4 else 0.0
+    self._k9_left_solid_ok = self._k9_over_road = self._k9_ret_auto_ok = False
+    judge.cfg.fast_margin = K9_FAST_KPH / 3.6 if self.k9OvertakeFast > 0 and self.k9LeadAvoidMode >= 4 else 0.0
     if judge.cfg.mode <= 0 or not lateral_active:
       judge.manual(DT_MDL)
       self._k9_ask = False
@@ -3201,11 +3249,24 @@ class DesireHelper:
       self._k9_exit_right = exit_right   # 오른쪽 출구 2km 안: 앞차가 느려도 복귀 허용
       v_turn_kph = abs(carrotMan.vTurnSpeed)
 
+      # K9(12-27 진욱님): 80 이상 도로는 왼쪽 선이 흰색이면 고속도로가 아니어도 추월. 흰 실선도 깜빡이로 넘음. 노란 중앙선·터널은 안 함
+      tunnel = bool(getattr(carrotMan, "k9Tunnel", False))
+      k9_road = self._k9_overtake_road(carstate, carrotMan)   # K9(12-22): 80~99 도로는 고속도로·자동차전용도로일 때만
+      k9_white = self.k9_left_mark.white
+      k9_local = bool(not k9_road and int(carrotMan.nRoadLimitSpeed) >= 80 and k9_white and not self._k9_onc_t > 0.0 and not self._k9_onc_latch)
+      self._k9_over_road = bool(k9_road or k9_local)
+      sl = self.left
+      k9_bus_left = self.k9OvertakeBusBlock > 0 and k9_navi_side_bus(getattr(self, "k9_navi_lane", None), True)   # 버스차로 추정이면 실선은 핸들까지 밀어야
+      self._k9_left_solid_ok = bool(self._k9_over_road and not tunnel and not k9_bus_left and carstate.vEgo >= cfg.min_speed and sl.lane_line_info_raw != 0 and
+                                    sl.lane_line_info_raw // 10 != 2 and (k9_white or k9_road) and self.k9_left_mark.yellow_age > 10.0 and
+                                    sl.lane_available and sl.lane_exist_count.counter >= int(1.0 / DT_MDL) and sl.dist_to_edge >= 3.2 and
+                                    (self.k9_cam_lane.known() != 1 if k9_white else self.k9_cam_lane.known() >= 2))   # 색을 모르면 2차로 이상이 확실할 때만
+
       def side_info(side, objs, blindspot):
         objs = list(objs)
         objs = [o for o in objs if not fixed_beside(float(o.dRel), float(carstate.vEgo) + float(o.vRel), float(carstate.vEgo))]   # K9(12-25): 가드레일 빼기
         block = any(-cfg.side_block_rear_m < o.dRel < cfg.side_block_front_m for o in objs)
-        ok = bool(side.lane_change_available and side.lane_change_available_geom and not side.side_object_detected and
+        ok = bool(((side.lane_change_available and side.lane_change_available_geom) or (side is self.left and self._k9_left_solid_ok)) and not side.side_object_detected and
                   side.bsd_hold_counter == 0 and not block and not blindspot)
         ahead = [o for o in objs if 0 < o.dRel < cfg.left_look_m]
         near = min(ahead, key=lambda z: z.dRel) if ahead else None
@@ -3215,7 +3276,8 @@ class DesireHelper:
       r_ok, r_dash, r_lead = side_info(self.right, radarState.leadsRight, carstate.rightBlindspot or self.k9_passed_block[1])
       # K9(12-25): 직접 켠 왼쪽 깜빡이용. 앞쪽 40m 안에 차가 있어도 나보다 시속 5 이상 빠르면 간격 확인(1.2초·3초 뒤)에 맡김
       v_e = float(carstate.vEgo)
-      k9_lever_ok = bool(self.left.lane_change_available and self.left.lane_change_available_geom and not self.left.side_object_detected and
+      l_dash = l_dash or self._k9_left_solid_ok
+      k9_lever_ok = bool(((self.left.lane_change_available and self.left.lane_change_available_geom) or self._k9_left_solid_ok) and not self.left.side_object_detected and
                          self.left.bsd_hold_counter == 0 and not carstate.leftBlindspot and not self.k9_passed_block[0] and
                          not (self.k9OvertakeBusBlock > 0 and k9_navi_side_bus(getattr(self, "k9_navi_lane", None), True)) and
                          target_gap_clear(without_fixed(radarState, v_e), getattr(self, "_k9_model", None), v_e, True) and
@@ -3251,16 +3313,17 @@ class DesireHelper:
         navi_lane = getattr(self, "k9_navi_lane", None)
         l_ok = l_ok and not k9_navi_side_bus(navi_lane, True)
         r_ok = r_ok and not k9_navi_side_bus(navi_lane, False)
-      tunnel = bool(getattr(carrotMan, "k9Tunnel", False))
       if tunnel and self._k9_prompt_frames > 0 and lc == LaneChangeState.off and str(self.k9Prompt).startswith(("slow:", "return:", "cancel:")):
         self._k9_prompt_frames = 0              # K9(12-23): 터널 안에서는 추월·복귀·취소를 쉼(정지 차량 회피는 그대로)
-      k9_road = self._k9_overtake_road(carstate, carrotMan)   # K9(12-22): 80~99 도로는 고속도로·자동차전용도로일 때만
       self._k9_road_ok = bool(k9_road)
+      k9_pic = getattr(self, "k9_navi_lane", None)
+      k9_cross = bool(not k9_road and k9_pic is not None and bool(k9_pic.visible) and 0.0 <= float(k9_pic.distanceM) <= 500.0)
       lead = radarState.leadOne
       self._k9_road_limit = int(carrotMan.nRoadLimitSpeed)
       x = AvoidInput(
         dt=DT_MDL, v_ego=carstate.vEgo, v_cruise=carstate.vCruise * CV.KPH_TO_MS,
-        road_limit_kph=int(carrotMan.nRoadLimitSpeed) if k9_road else 0, dist_to_turn_m=dist_turn,
+        road_limit_kph=int(carrotMan.nRoadLimitSpeed) if self._k9_over_road else 0, dist_to_turn_m=dist_turn,
+        local_road=k9_local, cross_near=k9_cross,
         v_turn=(v_turn_kph * CV.KPH_TO_MS if v_turn_kph else 99.0),
         lead_status=bool(lead.status), lead_drel=float(lead.dRel), lead_vlead=float(lead.vLead), lead_prob=float(lead.modelProb),
         lead_alead=float(getattr(lead, "aLeadK", 0.0) or 0.0),
@@ -3277,12 +3340,27 @@ class DesireHelper:
         lane_change_cancelled=self._k9_avoid_cancelled,
         driver_override=bool(carstate.steeringPressed or carstate.brakePressed),
         blinker=bool(carstate.leftBlinker or carstate.rightBlinker or stalk_press))
+      # K9(12-27 교차검증): 깜빡이 없이 스스로 돌아가는 것은 진욱님이 보고 켠 것이 아니므로 더 엄하게.
+      # 오른쪽 차로의 멈춘·아주 느린 차(8초 안), 버스차로 추정, 일반도로 교차로 500m 안, 커브, 경로가 아닌 오른쪽 갈림길 500m 안이면 기다림
+      try:
+        k9_y = lambda o: -(float(o.dPath) if getattr(o, "dPath", 0.0) else float(o.yRel))
+        k9_ahead = list(radarState.leadsRight) + [o for o in (radarState.leadOne, getattr(radarState, "leadTwo", None)) if o is not None and o.status]
+        k9_slow_right = self._k9_slow_right.update(DT_MDL, [(float(o.dRel), float(o.vRel), k9_y(o)) for o in k9_ahead])
+        k9_side_exit = bool(j_type and getattr(carrotMan, 'vehicleNaviJunctionSide', 0) == 2 and 0 <= j_dist < 500 and
+                            not (int(carrotMan.xTurnInfo) in (2, 4) and float(carrotMan.xDistToTurn) < cfg.turn_block_m))   # K9는 이 신호가 늘 0(로그), 들어오는 차를 위해 둠
+        k9_bend = bool(v_turn_kph and v_turn_kph < v_e * 3.6 * cfg.curve_block_ratio)
+        k9_bus = self.k9OvertakeBusBlock > 0 and k9_navi_side_bus(getattr(self, "k9_navi_lane", None), False)
+        self._k9_ret_auto_ok = not (k9_slow_right or k9_side_exit or k9_bend or k9_bus or k9_cross)
+      except Exception:
+        self._k9_ret_auto_ok = False
       self._k9_color_radar = radarState
       self._k9_color_record(carstate, carrotMan, x, k9_road)
       # K9(12-25): 왼쪽 분기 5km 안에서 깜빡이로 왼쪽에 간 뒤에는 오른쪽으로 스스로 돌아가지 않음(분기 차로를 벗어나지 않게)
-      if judge.ret is not None and judge.ret.get("phase") in ("passing", "returning") and lc == LaneChangeState.off and self._k9_left_fork(carrotMan):
+      if judge.ret is not None and judge.ret.get("phase") in ("passing", "returning") and lc == LaneChangeState.off and \
+         (self._k9_left_fork(carrotMan) or (int(carrotMan.xTurnInfo) == 1 and 0 < float(carrotMan.xDistToTurn) < cfg.turn_block_m)):   # 좌회전 2km 안도 같음(12-27)
         judge.ret = judge.pending = None
       judge.cfg.lever = self.k9OvertakeLever > 0 and self.k9LeadAvoidMode >= 4
+      judge.cfg.always_return = judge.cfg.lever
       judge.cfg.lever_always, judge.cfg.stay_mid = judge.cfg.lever, self.k9LeadAvoidMode >= 4   # K9(12-25 진욱님)
       x.pass_lane = bool(self._is_last_lane(self.left) or self.k9_cam_lane.lane == 1)
       if judge.cfg.lever:
