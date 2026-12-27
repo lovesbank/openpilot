@@ -2986,7 +2986,8 @@ class DesireHelper:
         rz = float(modeldata.orientationRate.z[0]) if len(modeldata.orientationRate.z) else 0.0     # 오른쪽 +
         rdk = self.k9_ramp.update(DT_MDL, int(self.k9RampMemMode), "고속도로" in str(carrotMan.szPosRoadName), float(carrotMan.xPosLat),
                                   float(carrotMan.xPosLon), float(carrotMan.xPosAngle), v, -rz / max(v, 1.0), bool(lateral_active and free), off,
-                                  bool(carstate.steeringPressed), float(carstate.steeringTorque), ll, rl, pr)
+                                  bool(carstate.steeringPressed), float(carstate.steeringTorque), ll, rl, pr,
+                                  bool(carstate.leftBlindspot), bool(carstate.rightBlindspot))
         if self.k9_ramp.dirty:
           self.k9_ramp.dirty = False
           self.params.put_nonblocking("K9RampMemData", self.k9_ramp.dumps())
