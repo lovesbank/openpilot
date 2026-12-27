@@ -12,7 +12,7 @@
 - 톨게이트(G): 진욱님이 지나간 속도를 저장(시속 30~80). 다음에 그 속도까지 미리 줄임.
 - 방지턱(B, 12-24): 티맵이 알려 준 방지턱을 넘을 때 차가 앞뒤로 흔들린 정도를 재서, 많이 흔들린 곳은 다음에 그만큼 더 줄임(시속 20까지). 로그 29번에서 같은 속도라도 흔들림이 0.03~0.33으로 열 배 달랐음.
   가볍게 넘은 곳은 조금씩 풀어 줌. 설정한 방지턱 속도보다 빨라지지는 않음.
-- 예습(12-27, k9_road_seed): 길 기억이 생기기 전에 직접 지나간 커브·정지선. 차가 배운 것과 따로 두고 저장하지 않으며, 차가 같은 곳을 배우면 그때부터 차 값만 씀.
+- 예습(12-27, k9_road_seed): 길 기억이 생기기 전에 직접 지나갔거나 차 기억이 비워져 없어진 커브·정지선·터널. 차가 배운 것과 따로 두고 저장하지 않으며, 차가 같은 곳을 배우면 그때부터 차 값만 씀.
 저장: 곳마다 숫자 몇 개, 종류마다 한도가 있고 넘으면 가장 오래 안 간 곳부터 지움(커브·정지선은 크루즈로 지나기만 해도 '간 것'으로 셈). 가까운 곳 찾기는 1초에 한 번, 저장은 20초에 한 번까지."""
 import json
 import math
@@ -20,7 +20,7 @@ import math
 from openpilot.selfdrive.carrot.k9_road_seed import SEED
 
 LIMITS = {"C": 300, "S": 200, "T": 200, "G": 60, "B": 200}
-SEED_SAME_M = {"C": 60.0, "S": 40.0}        # 차가 배운 곳이 이 안에 있으면 예습은 쓰지 않음(커브는 커브 시작점끼리)
+SEED_SAME_M = {"C": 60.0, "S": 40.0, "T": 150.0}        # 차가 배운 곳이 이 안에 있으면 예습은 쓰지 않음(커브는 커브 시작점끼리)
 KPH = 1 / 3.6
 CURVE_ON, CURVE_OFF = 1 / 400, 1 / 500
 CURVE_MIN_S, CURVE_MIN_LAT = 2.0, 1.0      # 이보다 짧거나 옆 힘이 작은(완만한) 커브는 저장하지 않음
@@ -161,7 +161,7 @@ class RoadMemory:
     """가까운 예습 가운데 차가 아직 배우지 않은 곳."""
     i = 7 if k == "C" else 0
     return [e for e in self.seed.get(k, []) if abs(e[0] - x["lat"]) < 0.01 and dist_m(x["lat"], x["lon"], e[0], e[1]) < r and
-            not any(abs(o[i] - e[i]) < 0.001 and hdg_diff(o[2], e[2]) < 60.0 and dist_m(o[i], o[i + 1], e[i], e[i + 1]) < SEED_SAME_M[k] for o in self.p[k])]
+            not any(abs(o[i] - e[i]) < 0.002 and hdg_diff(o[2], e[2]) < 60.0 and dist_m(o[i], o[i + 1], e[i], e[i + 1]) < SEED_SAME_M[k] for o in self.p[k])]
 
   def save_due(self):
     """저장할 때가 됐으면 True(20초에 한 번까지)."""

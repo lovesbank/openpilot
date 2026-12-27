@@ -424,8 +424,9 @@ def test_often_used_curve_survives_new_road():
 def test_shipped_seed_is_valid():
   from openpilot.selfdrive.carrot.k9_road_seed import SEED
   m = RoadMemory("")
-  assert [len(m.seed[k]) for k in ("C", "S")] == [len(SEED["C"]), len(SEED["S"])]
-  assert all(len(e) == 11 and 35.0 <= e[3] <= 60.0 and 60 <= e[6] <= 330 and e[5] == 0 for e in SEED["C"])
+  assert {k: len(v) for k, v in m.seed.items()} == {k: len(v) for k, v in SEED.items()}
+  assert all(len(e) == 11 and 35.0 <= e[3] <= 75.0 and 60 <= e[6] <= 330 and e[5] == 0 for e in SEED["C"])
+  assert all(len(e) == 7 and 150 <= e[3] <= 6000 for e in SEED["T"]) and all(len(e) == 7 for e in SEED["S"])
   assert m.dumps() == RoadMemory("", seed={}).dumps()
 
 
@@ -440,3 +441,16 @@ def test_often_passed_stop_line_is_kept():
   m = RoadMemory('{"S":[[%f,%f,0,1.0,1,0,0],[36.0,127.0,0,1.0,2,0,0]]}' % (LAT0 + 1000 * DEG, LON0), seed={})
   drive(m, 700, 980, 14.0)
   assert max(m.p["S"], key=lambda e: e[4])[0] < 36.0 and m.dirty
+
+
+def test_seed_tunnel():
+  seed = {"T": [[LAT0 + 1000 * DEG, LON0, 0.0, 600.0, 0, 0, 0.0]]}
+  m, on = RoadMemory(seed=seed), []
+  for s in range(700, 1900, 2):
+    m.update(0.1, x(s, 20.0))
+    on.append((s, m.tunnel))
+  t = [s for s, q in on if q]
+  assert 880 < t[0] < 1000 and 1600 < t[-1] < 1800 and not m.p["T"]
+  own = RoadMemory('{"T":[[%f,%f,0,300,5,0,0]]}' % (LAT0 + 1130 * DEG, LON0), seed=seed)
+  drive(own, 850, 900, 20.0)
+  assert len(own.near["T"]) == 1 and own.near["T"][0] is own.p["T"][0]
