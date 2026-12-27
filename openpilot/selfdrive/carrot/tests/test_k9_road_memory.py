@@ -366,3 +366,77 @@ def test_bump_not_learned():
     bump(m, 30.0, 0.9)
   assert m.p["B"][0][3] >= 20.0
 
+
+
+# ---- 예습(12-27) ----
+def _seed(kph=48.0):
+  """커브가 1000m에 있는 길을 직접 돌아 만든 예습."""
+  m = RoadMemory(seed={})
+  drive(m, 0, 1300, kph / 3.6, k=curve, cruise=False)
+  assert len(m.p["C"]) == 1
+  return {"C": [list(m.p["C"][0])]}
+
+
+def test_seed_slows_first_visit_and_is_not_saved():
+  m = RoadMemory(seed=_seed())
+  out = drive(m, 0, 1300, 20.0, k=curve)
+  assert min(c for s, c, w in out if 1000 < s < 1090) <= 49.0
+  assert all(c == NONE for s, c, w in out if s < 600) and out[-1][1] == NONE
+  assert not m.p["C"] and not m.save_due()
+  other = drive(RoadMemory(seed=_seed()), 0, 1300, 20.0, k=curve, hdg=180.0)
+  assert all(c == NONE for _, c, _ in other)                      # 반대 방향은 쓰지 않음
+  assert all(c == NONE for _, c, _ in drive(RoadMemory(seed=_seed()), 0, 1300, 20.0, k=curve, highway=True))
+  assert all(c == NONE for _, c, _ in drive(RoadMemory(seed=_seed()), 0, 1300, 20.0, k=curve, m_curve=0))
+
+
+def test_own_memory_beats_seed_and_is_not_averaged():
+  m = RoadMemory(seed=_seed(48.0))
+  drive(m, 0, 1300, 16.0, k=curve, cruise=False)                   # 진욱님이 57.6으로 돎
+  assert len(m.p["C"]) == 1 and abs(m.p["C"][0][3] - 57.6) < 1.0   # 예습과 섞지 않음
+  out = drive(RoadMemory(m.dumps(), seed=_seed(48.0)), 0, 1300, 20.0, k=curve)
+  assert min(c for _, c, _ in out) > 55.0                          # 더 낮은 예습이 이기지 않음
+
+
+def test_seed_curve_released_when_road_is_straight():
+  out = drive(RoadMemory(seed=_seed()), 0, 1500, 20.0)
+  assert out[-1][1] == NONE and all(c == NONE for s, c, w in out if s > 1060)
+
+
+def test_seed_stop_line():
+  seed = {"S": [[LAT0 + 1000 * DEG, LON0, 0.0, 1.0, 0, 0, 0.0]]}
+  assert any(w == "S" for _, _, w in drive(RoadMemory(seed=seed), 700, 980, 14.0, light=1))
+  assert all(c == NONE for _, c, _ in drive(RoadMemory(seed=seed), 700, 980, 14.0, light=2))
+  own = RoadMemory('{"S":[[%f,%f,0,1.0,5,0,0]]}' % (LAT0 + 1010 * DEG, LON0), seed=seed)
+  drive(own, 700, 800, 14.0)
+  assert len(own.near["S"]) == 1 and own.near["S"][0] is own.p["S"][0]
+
+
+def test_often_used_curve_survives_new_road():
+  m = RoadMemory(seed={})
+  drive(m, 0, 1300, 15.0, k=curve, cruise=False)
+  for i in range(LIMITS["C"] - 1):
+    m._store("C", 36.0 + i * 0.01, 127.0, 0.0, 50.0, 0, 30.0, "", 250.0, (36.0 + i * 0.01, 127.01, 0.0, 100.0))
+  drive(m, 0, 1300, 15.0, k=curve)                                  # 크루즈로 지나기만 함
+  m._store("C", 40.0, 127.0, 0.0, 50.0, 0, 30.0, "", 250.0, (40.0, 127.01, 0.0, 100.0))
+  assert len(m.p["C"]) == LIMITS["C"] and any(abs(e[0] - LAT0) < 0.02 for e in m.p["C"])
+
+
+def test_shipped_seed_is_valid():
+  from openpilot.selfdrive.carrot.k9_road_seed import SEED
+  m = RoadMemory("")
+  assert [len(m.seed[k]) for k in ("C", "S")] == [len(SEED["C"]), len(SEED["S"])]
+  assert all(len(e) == 11 and 35.0 <= e[3] <= 60.0 and 60 <= e[6] <= 330 and e[5] == 0 for e in SEED["C"])
+  assert m.dumps() == RoadMemory("", seed={}).dumps()
+
+
+def test_shipped_seed_curves_do_not_release_early():
+  """앞쪽 점에서 커브 시작까지 곧은 거리가 저장한 거리보다 길면 '다른 길'로 보고 일찍 풀림."""
+  from openpilot.selfdrive.carrot.k9_road_memory import dist_m
+  from openpilot.selfdrive.carrot.k9_road_seed import SEED
+  assert all(dist_m(e[0], e[1], e[7], e[8]) <= e[6] + 1.0 for e in SEED["C"])
+
+
+def test_often_passed_stop_line_is_kept():
+  m = RoadMemory('{"S":[[%f,%f,0,1.0,1,0,0],[36.0,127.0,0,1.0,2,0,0]]}' % (LAT0 + 1000 * DEG, LON0), seed={})
+  drive(m, 700, 980, 14.0)
+  assert max(m.p["S"], key=lambda e: e[4])[0] < 36.0 and m.dirty

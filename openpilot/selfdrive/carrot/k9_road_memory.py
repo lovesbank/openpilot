@@ -12,11 +12,15 @@
 - 톨게이트(G): 진욱님이 지나간 속도를 저장(시속 30~80). 다음에 그 속도까지 미리 줄임.
 - 방지턱(B, 12-24): 티맵이 알려 준 방지턱을 넘을 때 차가 앞뒤로 흔들린 정도를 재서, 많이 흔들린 곳은 다음에 그만큼 더 줄임(시속 20까지). 로그 29번에서 같은 속도라도 흔들림이 0.03~0.33으로 열 배 달랐음.
   가볍게 넘은 곳은 조금씩 풀어 줌. 설정한 방지턱 속도보다 빨라지지는 않음.
-저장: 곳마다 숫자 몇 개, 종류마다 한도가 있고 넘으면 가장 오래 안 간 곳부터 지움. 가까운 곳 찾기는 1초에 한 번, 저장은 20초에 한 번까지."""
+- 예습(12-27, k9_road_seed): 길 기억이 생기기 전에 직접 지나간 커브·정지선. 차가 배운 것과 따로 두고 저장하지 않으며, 차가 같은 곳을 배우면 그때부터 차 값만 씀.
+저장: 곳마다 숫자 몇 개, 종류마다 한도가 있고 넘으면 가장 오래 안 간 곳부터 지움(커브·정지선은 크루즈로 지나기만 해도 '간 것'으로 셈). 가까운 곳 찾기는 1초에 한 번, 저장은 20초에 한 번까지."""
 import json
 import math
 
-LIMITS = {"C": 300, "S": 200, "T": 60, "G": 60, "B": 200}
+from openpilot.selfdrive.carrot.k9_road_seed import SEED
+
+LIMITS = {"C": 300, "S": 200, "T": 200, "G": 60, "B": 200}
+SEED_SAME_M = {"C": 60.0, "S": 40.0}        # 차가 배운 곳이 이 안에 있으면 예습은 쓰지 않음(커브는 커브 시작점끼리)
 KPH = 1 / 3.6
 CURVE_ON, CURVE_OFF = 1 / 400, 1 / 500
 CURVE_MIN_S, CURVE_MIN_LAT = 2.0, 1.0      # 이보다 짧거나 옆 힘이 작은(완만한) 커브는 저장하지 않음
@@ -60,7 +64,8 @@ def approach_kph(v_target, dist, decel):
 
 
 class RoadMemory:
-  def __init__(self, data=""):
+  def __init__(self, data="", seed=SEED):
+    self.seed = {k: [list(e) for e in seed.get(k, [])] for k in SEED_SAME_M}      # 예습(저장하지 않음)
     self.p = {k: [] for k in LIMITS}        # 한 곳 = [위도, 경도, 방향, 값, 순서, 표시, 거리]. C는 위치가 '앞쪽 점', 거리가 커브까지, 표시 0 일반 1 고속도로 본선 3 왼쪽·4 오른쪽 램프.
                                             # C는 뒤에 커브 시작 위도, 경도, 분기점에서 커브까지 거리(램프만), 커브 길이 넷이 더 붙음
     self.q = 0
@@ -145,6 +150,19 @@ class RoadMemory:
     self.near_t = 1e9
     self.learned, self.learned_t = note, 2.0
 
+  def _use(self, e):
+    """기억한 곳을 실제로 지났음: 자주 다니는 길이 새 길에 밀려 지워지지 않게 순서를 새로 함."""
+    if e[4] < self.q and any(e is o for k in SEED_SAME_M for o in self.p[k]):
+      self.q += 1
+      e[4] = self.q
+      self.dirty = True
+
+  def _seed_near(self, k, x, r):
+    """가까운 예습 가운데 차가 아직 배우지 않은 곳."""
+    i = 7 if k == "C" else 0
+    return [e for e in self.seed.get(k, []) if abs(e[0] - x["lat"]) < 0.01 and dist_m(x["lat"], x["lon"], e[0], e[1]) < r and
+            not any(abs(o[i] - e[i]) < 0.001 and hdg_diff(o[2], e[2]) < 60.0 and dist_m(o[i], o[i + 1], e[i], e[i + 1]) < SEED_SAME_M[k] for o in self.p[k])]
+
   def save_due(self):
     """저장할 때가 됐으면 True(20초에 한 번까지)."""
     if self.dirty and self.save_t >= 20.0:
@@ -183,6 +201,8 @@ class RoadMemory:
       r = {"C": 60.0, "S": STOP_AHEAD_M, "T": 250.0, "G": 600.0, "B": 250.0}
       self.near = {k: [e for e in v if abs(e[0] - x["lat"]) < 0.01 and dist_m(x["lat"], x["lon"], e[0], e[1]) < r[k] + 60.0]
                    for k, v in self.p.items()}
+      for k in self.seed:
+        self.near[k] += self._seed_near(k, x, r[k] + 60.0)
     best = (NONE, "")
     for fn, mode in ((self._curve, x["m_curve"]), (self._stop, x["m_stop"]), (self._toll, x["m_toll"]), (self._bump, x.get("m_bump", 0))):
       if mode > 0:
@@ -262,6 +282,8 @@ class RoadMemory:
       other = e[5] >= 3 and c[1] > 0.0 and x["turn"] in (3, 4) and x["turn"] != e[5] and 0.0 < x["turn_d"] < c[1] + 400.0
       if off or other or (c[2] and c[3] >= 1.0 and c[1] < 0.0) or (not c[2] and c[1] < late) or c[1] < -e[10] - 20.0:   # 배운 커브 길이를 지나면 끝(이어진 다음 커브까지 끌고 가지 않음)
         self.skip[id(e)] = 30.0
+        if c[2]:
+          self._use(e)
         continue
       keep.append(c)
       best = min(best, approach_kph(e[3] * KPH, c[1] - 15.0 - 0.7 * x["v"], a))
@@ -336,6 +358,7 @@ class RoadMemory:
       return max(20.0, approach_kph(0.0, d - STOP_MARGIN_M, STOP_DECEL)), "S"
     if self.hold is None or self.hold[0] is not e:
       self.hold = [e, max(40.0, x["v"] * 3.6 + 2.0), 0.0]
+      self._use(e)
     self.hold[2] += dt
     return (self.hold[1], "s") if self.hold[2] <= 20.0 else (NONE, "")
 
