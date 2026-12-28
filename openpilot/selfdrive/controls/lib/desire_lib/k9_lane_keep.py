@@ -90,6 +90,11 @@ def _dist(a, b, c, d):
   return math.hypot((c - a) * 111320.0, (d - b) * 111320.0 * math.cos(math.radians((a + c) * 0.5)))
 
 
+def beside(leads):
+  """옆 차로 앞쪽 15m 안(나란히 가는 앞부분)에 움직이는 차가 있는지. 멈춘 것은 가드레일·벽일 수 있어 뺌."""
+  return any(math.isfinite(o.dRel) and 0.0 <= o.dRel < 15.0 and o.vLead > 3.0 for o in leads)
+
+
 class RampCenter:
   """고속도로 램프에서 가운데에서 벗어난 양을 커브 시작부터 20m마다 저장하고, 다음에 같은 램프에서 그만큼 미리 반대로 보정.
   거리의 기준은 GPS가 아니라 '커브가 시작된 순간'. GPS는 어느 램프인지 알아볼 때만 씀.

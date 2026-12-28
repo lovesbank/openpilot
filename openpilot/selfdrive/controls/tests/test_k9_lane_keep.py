@@ -1,5 +1,6 @@
 """K9 차로 안 자리잡기(12-23): 화물차 옆 비켜 가기, 램프 가운데 잡기 기억."""
-from openpilot.selfdrive.controls.lib.desire_lib.k9_lane_keep import BINS, RampCenter, TruckShift, long_vehicle
+from types import SimpleNamespace
+from openpilot.selfdrive.controls.lib.desire_lib.k9_lane_keep import BINS, RampCenter, TruckShift, beside, long_vehicle
 
 P = (0.9, 0.9)
 
@@ -174,3 +175,16 @@ def test_ramp_rests_for_blindspot_and_widening_lane():
 def test_shipped_ramp_seed_never_pushes_inside():
   from openpilot.selfdrive.controls.lib.desire_lib.k9_ramp_seed import SEED
   assert all(v * e[3] <= 0.02 for e in SEED for v in e[5])
+
+
+def test_beside_counts_only_moving_cars_close_ahead():
+  car = lambda d, v: SimpleNamespace(dRel=d, vLead=v)  # noqa: E731
+  assert beside([car(3.0, 16.0)]) and beside([car(40.0, 16.0), car(12.0, 15.0)])
+  assert not beside([]) and not beside([car(5.0, 0.0), car(30.0, 16.0), car(-3.0, 16.0), car(float("nan"), 16.0)])
+
+
+def test_ramp_stops_when_road_name_goes_stale():
+  r = RampCenter(seed=[])
+  assert spin(r, -0.6) > 0.1
+  ll, rl = lines(-0.6)
+  assert r.update(0.05, 2, False, 36.0, 127.0, 0.0, 16.0, -0.008, True, True, False, 0.0, ll, rl, P) == 0.0 and r.cur is None
