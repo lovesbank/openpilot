@@ -263,7 +263,8 @@
                 "CcncLaneTypeDetection",
                 "K9EdgeAvoidMode",
                 "K9TruckShift",
-                "K9RampMemMode"
+                "K9RampMemMode",
+                "K9CurveCenter"
               ]
             },
             {
@@ -6011,6 +6012,24 @@
       "edescr": "0 off, 1 log only, 2 on",
       "cgroup": "转向",
       "ctitle": "K9TruckShift",
+      "cdescr": "0 off, 1 log only, 2 on",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "K9CurveCenter",
+      "title": "K9 일반 도로 커브 가운데(1)",
+      "descr": "고속도로가 아닌 길의 커브에서 안쪽으로 붙지 않게 차로 가운데 쪽으로 살짝 밀어 줌.",
+      "k9_value": 2,
+      "k9_detail": "■ 하는 일\n고속도로가 아닌 길의 커브에서 안쪽으로 붙지 않게 차로 가운데 쪽으로 살짝 밀어 줌. 시속 40 이상, 양쪽 차선이 보일 때만.\n\n■ 고르는 값\n0: 끔\n1: 차는 그대로 두고 주행 로그에 기록만\n2: 켬\n\n■ 이럴 때 바꾸기\n커브에서 바깥쪽으로 밀리는 느낌이 들면 1.\n\n■ 주의\n마주 오는 차가 보이면 중앙선 쪽으로 밀지 않음. 핸들을 잡으면 바로 쉼.",
+      "egroup": "LAT",
+      "etitle": "K9CurveCenter",
+      "edescr": "0 off, 1 log only, 2 on",
+      "cgroup": "转向",
+      "ctitle": "K9CurveCenter",
       "cdescr": "0 off, 1 log only, 2 on",
       "min": 0,
       "max": 2,
