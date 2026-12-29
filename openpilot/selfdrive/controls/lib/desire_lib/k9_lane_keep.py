@@ -102,8 +102,10 @@ def beside(leads):
 
 def road_curve_ok(v, curv_left, highway, turn, turn_d, atc, blinker, running=False):
   """일반 도로 커브 가운데 잡기를 켤 길인지. 교차로 회전·분기·깜빡이·고속도로(램프 기능 몫)에서는 끔."""
+  # 길 안내 중에는 몇 km 앞이어도 'fork right prepare', 'straight prepare'가 늘 옴(12-29 가상 시험장에서 찾음) → 준비 단계에서는 거리로만 봄
+  acting = atc not in ("", "none") and not atc.endswith(" prepare") and not atc.startswith("straight")
   return bool(not highway and (ROAD_V_OFF if running else ROAD_V) < v < ROAD_V_MAX and abs(curv_left) < ROAD_K_MAX and not blinker and
-              not (turn > 0 and turn_d < 150.0) and atc in ("", "none"))
+              not (turn > 0 and turn_d < (400.0 if turn in (3, 4) else 150.0)) and not acting)
 
 
 def oncoming(points, curv_left):

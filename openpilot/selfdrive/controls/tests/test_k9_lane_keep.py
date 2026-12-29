@@ -225,6 +225,9 @@ def test_road_curve_only_on_ordinary_roads():
   ok = lambda **kw: road_curve_ok(**{**dict(v=15.0, curv_left=0.005, highway=False, turn=0, turn_d=0.0, atc="none", blinker=False), **kw})
   assert ok() and ok(atc="") and ok(turn=2, turn_d=900.0)
   assert not any((ok(v=10.0), ok(curv_left=0.03), ok(highway=True), ok(turn=2, turn_d=80.0), ok(atc="turn left"), ok(atc="fork right"), ok(blinker=True), ok(v=28.0)))
+  # 길 안내 중의 '준비' 단계는 가까워질 때까지 켬(12-29 가상 시험장)
+  assert ok(turn=8, turn_d=12246.0, atc="straight prepare") and ok(turn=4, turn_d=2386.0, atc="fork right prepare") and ok(turn=2, turn_d=300.0, atc="turn right prepare")
+  assert not any((ok(turn=4, turn_d=380.0, atc="fork right prepare"), ok(turn=2, turn_d=140.0, atc="turn right prepare"), ok(turn=3, turn_d=900.0, atc="fork left")))
   assert ok(v=11.0, running=True) and not ok(v=11.0) and not ok(v=10.0, running=True)      # 문턱에서 떨리지 않게
 
 

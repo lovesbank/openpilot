@@ -1073,3 +1073,9 @@ installer.comma.ai/G4iwnl/g4-2026 로 다시 설치
 - 근거: Scarab 일반 도로 커브에서 반경 100~200m 오른쪽 39cm·왼쪽 22cm 안쪽으로 붙음.
 - 로그: desireLog의 K9CC:옆가속(왼쪽 +). **실차 확인 전.**
 - 되돌리기: K9CurveCenter 0(끔) 또는 1(기록만).
+
+## 묶음 85 (2026-12-29): 일반 도로 커브 가운데 잡기가 길 안내 중에도 켜지게
+- 파일: desire_lib/k9_lane_keep.py road_curve_ok.
+- 까닭: 티맵 길 안내 중에는 다음 안내가 몇 km 앞이어도 atcType이 'fork right prepare', 'straight prepare'로 옴 → 묶음 84가 길 안내 중에 거의 쉼. 가상 운전시험장에서 찾음.
+- 고침: 준비 단계와 직진 안내에서는 거리로만 봄(교차로 150m, 분기 400m 안이면 쉼). 실제로 옮기는 중(fork right, turn left 등)이면 전처럼 쉼.
+- **실차 확인 전.** 되돌리기: K9CurveCenter 0 또는 1.
