@@ -309,6 +309,9 @@ class CarrotPlanner:
       self.myTFollowFactor, self.myTFollowFactor if self._tf_mode_factor is None else self._tf_mode_factor, DT_MDL,
     )
     tf_mode_target = float(tf_target * self._tf_mode_factor)
+    if getattr(self, 'k9_rain_now', False):   # K9(12-21) 비 오는 날 모드: 앞차 간격 시간 늘림
+      from openpilot.selfdrive.carrot.k9_rain import T_FOLLOW_FACTOR
+      tf_mode_target *= T_FOLLOW_FACTOR
     self._tf_mode_target = tf_mode_target
     tf_adjusted = self._apply_decel_hold_and_boost_t_follow(tf_mode_target, a_ego)
     tf_final = self._clip_t_follow(tf_adjusted)
@@ -497,6 +500,20 @@ class CarrotPlanner:
              start_observation=None, start_context=None, prepare_observation=None, prepare_context=None):
     from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
     from openpilot.selfdrive.carrot.signal_assist import departed_signal_stop
+    try:  # K9(12-21) 비 오는 날 모드(K9RainMode): 와이퍼로 비 판단
+      if getattr(self, 'k9_rain', None) is None:
+        from openpilot.selfdrive.carrot.k9_rain import RainState
+        self.k9_rain = RainState()
+        self.k9RainMode = 0
+        self._k9_rain_param_t = 0
+      self._k9_rain_param_t -= 1
+      if self._k9_rain_param_t <= 0:
+        self._k9_rain_param_t = 100
+        self.k9RainMode = self.params.get_int("K9RainMode")
+      rain = self.k9_rain.update(DT_MDL, getattr(sm['carState'], 'k9Wiper', 0))
+      self.k9_rain_now = bool(rain and self.k9RainMode > 0)
+    except Exception:
+      self.k9_rain_now = False
     suspended = signal_detection_suspended(sm)
     if suspended != self.signal_detection_suspended:
       self.vFilter = MyMovingAverage(10)

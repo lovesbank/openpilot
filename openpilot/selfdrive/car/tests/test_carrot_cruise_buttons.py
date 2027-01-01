@@ -454,6 +454,7 @@ def test_legacy_carrot_down_selects_and_up_exits_at_current_speed(button_mode):
   helper, CS, CC = make_remote_helper(None, enabled=True)
   helper._lfa_button_mode = 2
   helper._cruise_button_mode = button_mode
+  helper._k9_set_minus_coast = 1   # K9: 기본(0)은 SET-가 설정 속도만 내림(12-25). 원래 동작은 설정 1에서 그대로인지 확인
   for button, expected in [('decelCruise', True), ('accelCruise', False)]:
     for pressed in (True, False):
       CS.buttonEvents = [{'type': button, 'pressed': pressed}]
@@ -940,3 +941,14 @@ def test_model_speed_up_raises_only_to_a_live_limit(road, live, car_limit, model
   helper._road_limit_live = live
   helper._speed_up_limit = helper._live_road_limit(car.CarState(speedLimit=car_limit))
   assert helper._auto_speed_up(20) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('coast,carrot,speed', [(0, False, 119), (1, True, 120)])
+def test_k9_set_minus_at_set_speed_lowers_speed_instead_of_coasting(coast, carrot, speed):
+  """K9(12-25, 로그 00000203 2379초): 계기판 속도 = 설정 속도일 때 SET-가 당근크루즈로 들어가 시속 115 → 80으로 줄었음."""
+  helper, CS, CC = make_cruise_helper(119, 3, carrot_cruise_active=False, cruise_enabled=True)
+  helper._prepare_buttons = lambda CS, v_cruise_kph, remote=None: (119, ButtonType.decelCruise, False)
+  helper.v_ego_kph_set = 120
+  helper._k9_set_minus_coast = coast
+  assert helper._update_cruise_buttons(CS, CC, 120) == speed
+  assert helper.carrot_cruise_active is carrot

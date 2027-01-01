@@ -171,6 +171,18 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     stockSccLeadFrozen @134;
     stockSccLeadUnavailable @135;
     stockFcaFault @136;
+    k9OvertakeLeft @137;
+    k9AvoidLeft @138;
+    k9AvoidRight @139;
+    k9ReturnRight @140;
+    k9AutoCruiseOn @141;
+    k9AutoCruiseOff @142;
+    k9ExitWaitRight @143;
+    k9ExitWaitLeft @144;
+    k9NooLeft @145;
+    k9NooRight @146;
+    k9MergeLeft @147;
+    k9CamPoor @148;
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -1386,6 +1398,15 @@ struct LateralPlan @0xe1e9318e2ae8b51e {
   position @35 :XYZTData;
   distances @36 :List(Float32);
 
+  # K9(ad2das 포크): 차선 중앙 학습 보정
+  laneCenterBlendCurvature @37 :Float32;
+  laneCenterBlendOffset @38 :Float32;
+  laneCenterBlendWeight @39 :Float32;
+  laneCenterBlendGates @40 :UInt16;
+  laneCenterBlendAvoidDev @41 :Float32;
+  laneRecenterCurvature @42 :Float32;
+  laneRecenterActive @43 :Bool;
+  laneCenterBlendEnabled @44 :Bool;
   struct SolverState {
     x @0 :List(List(Float32));
     u @1 :List(Float32);
@@ -2762,6 +2783,7 @@ struct Event {
     navRouteNavd @125 :NavRoute;
     navInstructionCarrot @126 :NavInstruction;
     customReservedRawData1 @154 :Data;
+    customReservedRawData2 @155 :Data;  # K9(12-22): 차선 색·종류 인식 기록(JSON). ssikssik 포크와 같은 번호
 
     # DO change the name of the field and struct
     # DON'T change the ID (e.g. @107)

@@ -214,7 +214,11 @@ class VCruiseCarrot:
     self.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")
     self.soft_hold_only = self.params.get_bool("SoftHoldOnly")
     self._cruise_ready = False
-    self._cruise_cancel_state = False
+    # K9: 시동 직후 오토크루즈를 꺼진 상태(핸들 CANCEL을 누른 것과 같은 상태)로 시작. RES·SET·+/- 로 켠다.
+    try:
+      self._cruise_cancel_state = self.params.get_int("K9AutoCruiseStartOff") == 1 and self.params.get_int("AutoCruiseControl") != 0
+    except Exception:
+      self._cruise_cancel_state = False
     self._pause_auto_speed_up = False
     self._activate_cruise = 0
     self._cruise_available = False
@@ -311,6 +315,10 @@ class VCruiseCarrot:
         self.parallax_auto = ParallaxAuto()
         self.carrot_cruise_active = False
       self._carrot_cruise_mode = mode
+      try:
+        self._k9_set_minus_coast = self.params.get_int("K9SetMinusCoast")
+      except Exception:
+        self._k9_set_minus_coast = 0
       self._cancel_button_mode = self.params.get_int("CancelButtonMode")
       self._lfa_button_mode = self.params.get_int("LfaButtonMode")
       if mode == 3 and self._lfa_button_mode != 2 and not self.parallax_auto.paused:
@@ -331,7 +339,19 @@ class VCruiseCarrot:
           cruiseSpeed1 = self.nRoadLimitSpeed + self.autoRoadSpeedLimitOffset
       self._cruise_speed_table = [cruiseSpeed1, cruiseSpeed2, cruiseSpeed3, cruiseSpeed4, cruiseSpeed5]
 
+  def _update_k9_merge(self, sm):
+    self.k9_merge_on = ""
+    try:
+      log = sm['modelV2'].meta.desireLog if sm.alive['modelV2'] and sm['carControl'].enabled else ""   # 속도 제어가 켜져 있을 때만
+      if " |K9MG:" in log:
+        part = log.split(" |K9MG:", 1)[1].split(" |", 1)[0]
+        if ":SPD" in part:
+          self.k9_merge_on = part.split(":", 1)[0]     # OPEN / HOLD
+    except Exception:
+      pass
+
   def _update_carrot_man(self, sm):
+    self._update_k9_merge(sm)
     carrot_man = get_carrot_man(sm)
     if carrot_man is not None:
       self.nRoadLimitSpeed = carrot_man.nRoadLimitSpeed
@@ -762,6 +782,11 @@ class VCruiseCarrot:
           self.carrot_cruise_active = True
         elif self.v_ego_kph_set > self._cruise_speed_min and v_cruise_kph > self.v_ego_kph_set:
           v_cruise_kph = self.v_ego_kph_set
+        elif getattr(self, "_k9_set_minus_coast", 0) <= 0:
+          # K9(12-25 진욱님 "캐럿이 표시되면서 속도가 줄어들어 버려, 크루즈 작동 안 하고", 로그 00000203 2379초):
+          # 계기판 속도가 설정 속도와 같거나 높을 때 SET-를 누르면 '당근크루즈'(가속을 끊고 흘러가기)로 들어가
+          # 시속 115 → 80까지 25초 동안 줄었음. K9에서는 그 경우에도 설정 속도만 한 단계 내림.
+          v_cruise_kph = button_kph
         else:
           #self._cruise_control(-2, -1, "Cruise off (decelCruise)")
           self.carrot_cruise_active = True
@@ -1122,7 +1147,27 @@ class VCruiseCarrot:
     elif self._brake_pressed_count > 0:
       self._pause_auto_speed_up = True
 
-    return self._auto_speed_up(v_cruise_kph)
+    return self._k9_merge_speed(self._auto_speed_up(v_cruise_kph))
+
+  def _k9_merge_speed(self, v_cruise_kph):
+    """K9(12-23) 고속도로 합류: 본선 차로가 열려 있는 동안 설정 속도를 80까지 천천히(초당 8km/h) 올림. 브레이크·감속 버튼을 쓰면 안 올림.
+    옮기지 않고 끝났는데 설정 속도가 우리가 올린 값 그대로면 원래 값으로 되돌림(램프가 계속되는 곳)."""
+    raised = getattr(self, "_k9_mg_set", None)
+    on = getattr(self, "k9_merge_on", "")
+    if on and not self._pause_auto_speed_up:
+      if v_cruise_kph < 80.0 and (raised is None or abs(v_cruise_kph - raised) < 0.5):
+        if raised is None:
+          self._k9_mg_old = v_cruise_kph
+        v_cruise_kph = self._k9_mg_set = min(80.0, v_cruise_kph + 8.0 * 0.01)
+      self._k9_mg_moved = on == "HOLD"
+    elif raised is not None:
+      if not getattr(self, "_k9_mg_moved", False):
+        if abs(v_cruise_kph - raised) < 0.5:
+          v_cruise_kph = min(v_cruise_kph, self._k9_mg_old)
+        if abs(getattr(self, "_v_cruise_kph_at_brake", 0) - raised) < 0.5:   # 브레이크 때 저장된 값도(다시 켤 때 올린 속도로 가지 않게)
+          self._v_cruise_kph_at_brake = min(self._v_cruise_kph_at_brake, self._k9_mg_old)
+      self._k9_mg_set, self._k9_mg_moved = None, False
+    return v_cruise_kph
 
   def _prepare_brake_gas(self, CS, CC):
     if CS.gasPressed:

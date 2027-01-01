@@ -26,7 +26,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.boundary_observer import Bounda
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
-from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
+from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, make_scarab_inputs, WARP_INPUTS, POLICY_INPUTS
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.common.file_chunker import open_file_chunked
 from openpilot.selfdrive.modeld.camera_sync import FrameMeta
@@ -94,7 +94,9 @@ def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
 
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
-                          lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float) -> log.ModelDataV2.Action:
+                          lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float,
+                          action_min_speed: float = 2.5, plan_steer_speed: float = 0.0, plan_steer_gain: float = 1.0,
+                          turn_early: float = 0.0, turn_gain: float = 1.0) -> log.ModelDataV2.Action:
   plan = model_output['plan'][0]
   desired_accel, should_stop, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
                                                    plan[:,Plan.ACCELERATION][:,0],
@@ -115,7 +117,32 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
   else:
     desired_accel = model_output['action'][0,1]
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
+    if action_min_speed < 2.5 and v_ego < 2.5:
+      # K9: 시속 9km 아래에서도 실제 속도로 나눠 교차로 저속 회전이 덜 꺾이지 않게 함(K9LowSpeedTurnMin).
+      # 속도가 낮을수록 작은 값도 크게 불어나므로 핸들 끝 근처 곡률(0.2 1/m)로 묶음. 시속 9km 이상은 원래 계산 그대로.
+      desired_curvature = float(np.clip(model_output['action'][0,0] / (max(action_min_speed, v_ego))**2, -0.2, 0.2))
+    if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78:
+      # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
+      # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
+      # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
+      k9_v = max(v_ego, 0.5)
+      k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+      k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+      if turn_early != 0.0:
+        # K9(12-23) 교차로 기억: 거들어 준 교차로에서는 조금 더 앞을 보고 일찍 감음. 회전 쪽으로 더 꺾는 경우만, 0.02(1/m)까지만 더함.
+        # 부호: 곡률은 오른쪽이 +. turn_early는 왼쪽 회전 -, 오른쪽 회전 +
+        k9_t2 = lat_action_t + min(0.4, abs(turn_early))
+        k9_psi2 = np.interp(k9_t2, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+        k9_curv2 = 2 * k9_psi2 / (k9_v * k9_t2) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+        k9_sg = 1.0 if turn_early > 0 else -1.0
+        k9_plan_curv += k9_sg * float(np.clip((k9_curv2 - k9_plan_curv) * k9_sg, 0.0, 0.02))
+      k9_plan_curv *= plan_steer_gain   # K9LowSpeedPlanGain: 저속 회전에서 꺾는 양(%). 100보다 작으면 덜 꺾어 크게 돎
+      k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
+      desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
     #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
+  if 0.8 <= turn_gain < 1.0:
+    # K9(12-25) 교차로 기억 '크게 돌기': 진욱님이 반대로 밀어 준 회전에서는 꺾는 양을 조금 줄임(줄이기만, 최대 20%)
+    desired_curvature = float(desired_curvature) * turn_gain
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   desired_velocity_now = smooth_value(desired_velocity_now, prev_action.desiredVelocity, LONG_SMOOTH_SECONDS)
 
@@ -138,21 +165,30 @@ class ModelState:
     jits = load_oob(open_file_chunked(pkl_path or modeld_pkl_path(usbgpu)))
     metadata = jits['metadata']
     self.input_shapes = metadata['input_shapes']
-    self.vision_input_names = [k for k in self.input_shapes if 'img' in k]
     self.output_slices = metadata['output_slices']
 
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self.usbgpu = usbgpu
 
     self.frame_skip = ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ
-    self.input_queues, self.npy = make_input_queues(self.input_shapes, self.frame_skip, device=self.QUEUE_DEV)
+    self.state_names = jits.get('state_names', ())
+    if self.state_names:
+      self.vision_input_names = ['img', 'big_img']
+      self.input_queues, self.npy = make_scarab_inputs(self.input_shapes, self.QUEUE_DEV)
+      self.policy_inputs = tuple(name for name in self.input_shapes if name != 'new_img')
+    else:
+      self.vision_input_names = [k for k in self.input_shapes if 'img' in k]
+      self.input_queues, self.npy = make_input_queues(self.input_shapes, self.frame_skip, device=self.QUEUE_DEV)
+      self.policy_inputs = tuple(name for name in POLICY_INPUTS if name in self.input_queues)
     self.full_frames: dict[str, Tensor] = {}
     self._blob_cache: dict[int, Tensor] = {}
     self.parser = Parser()
     self.frame_buf_params = {k: get_nv12_info(cam_w, cam_h) for k in ('img', 'big_img')}
     self.run_policy = jits['run_policy']
     self.warp = jits[(cam_w,cam_h)]
-    self.signal_shadow = ShadowClient.optional(modeld_pkl_path(False).parent / 'driving_supercombo.onnx') if enable_shadow and not usbgpu else None
+    self.signal_shadow = None
+    if enable_shadow and not usbgpu and not self.state_names:
+      self.signal_shadow = ShadowClient.optional(modeld_pkl_path(False).parent / 'driving_supercombo.onnx')
 
   def slice_outputs(self, model_outputs: np.ndarray, output_slices: dict[str, slice]) -> dict[str, np.ndarray]:
     parsed_model_outputs = {k: model_outputs[np.newaxis, v] for k,v in output_slices.items()}
@@ -212,18 +248,22 @@ class ModelState:
 
     warped = self.warp(**{k: self.input_queues[k] for k in WARP_INPUTS}, frame=self.full_frames['img'], big_frame=self.full_frames['big_img'])
 
-    if prepare_only:
+    if prepare_only and not self.state_names:
       return None
 
-    outs, = self.run_policy(
-      **{k: self.input_queues[k] for k in POLICY_INPUTS if k in self.input_queues}, warped=warped
-    )
+    outs, *next_state = self.run_policy(**{k: self.input_queues[k] for k in self.policy_inputs}, warped=warped)
+    if self.state_names:
+      # Scarab carries the image, desire, and feature queues across model calls.
+      Tensor.realize(*(self.input_queues[name].assign(value) for name, value in zip(self.state_names, next_state, strict=True)))
+      if prepare_only:
+        return None
     model_output = outs.numpy()[0]
     shadow_payload = self.signal_shadow.capture(model_output, self.npy) if self.signal_shadow is not None else None
     if self.usbgpu and not np.all(np.isfinite(model_output)):
       raise RuntimeError("eGPU model output is not finite")
     outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
-    self.npy['prev_feat'][:] = model_output[self.output_slices['hidden_state']]
+    if 'prev_feat' in self.npy:
+      self.npy['prev_feat'][:] = model_output[self.output_slices['hidden_state']]
 
     if SEND_RAW_PRED:
       outputs_dict['raw_pred'] = model_output.copy()
@@ -392,7 +432,7 @@ def main(demo=False):
     px_sensors = Sensors(messaging, cloudlog)
   extra_services = ["controlsState"] if parallax_enabled else []
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
-                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", *extra_services])
+                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "liveTracks", "carrotNavi", "customReservedRawData2", *extra_services])  # K9: liveTracks(마주 오는 차 확인)
 
   publish_state = PublishState()
   params = Params()
@@ -441,6 +481,9 @@ def main(demo=False):
   lat_smooth_seconds = LAT_SMOOTH_SECONDS
   vEgoStopping = get_stopping_speed(params)
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+  k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))  # K9: 저속 회전 최저 계산 속도(m/s)
+  k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6  # K9: 이 속도 아래 회전은 경로 방식(m/s)
+  k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
   camera_gap = CameraGapTrace(cloudlog.event)
@@ -453,6 +496,9 @@ def main(demo=False):
       long_delay = params.get_float("LongActuatorDelay")*0.01
       vEgoStopping = get_stopping_speed(params)
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+      k9_action_min_speed = min(2.5, max(1.0, params.get_float("K9LowSpeedTurnMin") * 0.1))
+      k9_plan_steer_speed = min(30.0, max(0.0, params.get_float("K9LowSpeedPlanSteer"))) / 3.6
+      k9_plan_steer_gain = min(1.2, max(0.5, params.get_float("K9LowSpeedPlanGain") * 0.01))
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
       usbgpu_present_now = usbgpu_present()
@@ -591,7 +637,10 @@ def main(demo=False):
       else:
         lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping,
+                                     action_min_speed=k9_action_min_speed, plan_steer_speed=k9_plan_steer_speed,
+                                     plan_steer_gain=k9_plan_steer_gain, turn_early=float(DH.k9_turn_early),
+                                     turn_gain=float(getattr(DH, "k9_turn_gain", 1.0)))
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
         if action.parallaxMode:
@@ -621,6 +670,18 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      try:  # K9: 중앙선 넘어 비켜가기용 레이더 전체 물체(최근 0.35초 안에 받은 것만)
+        DH.k9_live_tracks = sm['liveTracks'] if (sm.alive['liveTracks'] and 0 <= indicator_now - sm.recv_time['liveTracks'] < .35) else None
+      except Exception:
+        DH.k9_live_tracks = None
+      try:  # K9: 시내 실선 넘기용 티맵 차로 안내(최근 3초 안 것만)
+        DH.k9_navi_lane = sm['carrotNavi'].laneCurrent if (sm.alive['carrotNavi'] and 0 <= indicator_now - sm.recv_time['carrotNavi'] < 3.0) else None
+      except Exception:
+        DH.k9_navi_lane = None
+      try:  # K9: 차선 색 기록(초당 5번). 80 국도 추월 판단을 기록만 하는 데 씀
+        DH.k9_color.feed(sm['customReservedRawData2'], sm.recv_time['customReservedRawData2'])
+      except Exception:
+        DH.k9_color.marks = None
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
@@ -633,6 +694,9 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.atcLaneChange = DH.atc_lane_change
       modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot
+      # K9: 길가·갓길 정차 차량 비켜가기 곡률 보정(모드 2에서만 0이 아님). prev_action에는 넣지 않아 누적되지 않음.
+      if DH.k9_edge_dk != 0.0 and sm['carControl'].latActive:
+        modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature + DH.k9_edge_dk)
       modelv2_send.modelV2.meta.laneChangeBlinkerHold = DH.blinker_hold_direction
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal

@@ -13,6 +13,7 @@ from aiohttp import ClientSession
 
 from .params import HAS_PARAMS, Params, get_param_values, infer_type_from_setting
 from .settings import get_settings_cached
+from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS
 
 
 DEFAULT_TIMEOUT_S = 4.0
@@ -358,6 +359,8 @@ async def _post_snapshot(session: ClientSession, url: str, payload: dict[str, An
 
 
 async def download_popular_values_once(session: ClientSession) -> dict[str, Any] | None:
+  if BLOCK_EXTERNAL_REPORTS:
+    return None
   if not HAS_PARAMS:
     return None
   params = Params()
@@ -391,6 +394,8 @@ async def download_popular_values_once(session: ClientSession) -> dict[str, Any]
 
 
 async def popular_value_upload_once(session: ClientSession) -> bool:
+  if BLOCK_EXTERNAL_REPORTS:
+    return False
   if not HAS_PARAMS:
     return False
   params = Params()

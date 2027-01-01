@@ -353,6 +353,9 @@ async def _notify_cwp(old_head: str) -> None:
   # Best-effort "what changed" push to the CWP NAS, reusing the cweb_push client
   # helpers. Never raises (caller wraps too) and runs the blocking POST in a
   # thread so the aiohttp event loop is never stalled by a dead/slow server.
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS
+  if BLOCK_EXTERNAL_REPORTS:
+    return
   from openpilot.common.params import Params
 
   from ...cweb_push import (

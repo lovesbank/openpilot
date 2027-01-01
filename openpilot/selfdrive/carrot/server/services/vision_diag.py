@@ -408,6 +408,9 @@ async def upload_diagnostic_bundle_to_discord(
   console_filename: str | None = None,
   source: str = "web",
 ) -> dict[str, Any]:
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_MANUAL_REPORTS, K9_DISABLED
+  if BLOCK_MANUAL_REPORTS:
+    return dict(K9_DISABLED)
   params = Params() if HAS_PARAMS else None
   url = vision_diag_discord_webhook_url(params)
   if not url:

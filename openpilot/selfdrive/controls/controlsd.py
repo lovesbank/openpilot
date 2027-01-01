@@ -18,15 +18,18 @@ from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.hyundai.stop_object import signal_stop_object_requested
 from opendbc.car.volkswagen.values import MEB_CURVATURE_PID_KP, MEB_CURVATURE_PID_KI, MEB_CURVATURE_PID_KF, MEB_CURVATURE_MAX
 
-from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
+from openpilot.selfdrive.car.voice_indicator import set_k9_blinkers, set_lane_change_blinkers
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb, laneless_curvature_smooth_tau
+from openpilot.selfdrive.controls.lib.drive_helpers import EntryLeadCorrector, read_lat_accel_limits  # K9(12-22)
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate
-from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
+from openpilot.selfdrive.controls.lib.k9_grade_comp import GradeComp
+from openpilot.selfdrive.controls.lib.k9_overtake_accel import OUTPUT_MARGIN, OvertakeRamp
+from openpilot.selfdrive.controls.lib.steer_ratio import K9AutoSteerRatio, resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 
 
@@ -76,6 +79,15 @@ class Controls:
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.k9_entry_lead = None       # K9(12-22): 커브 진입 선행 조향(LatEntryLead, 기본 0 = 끔)
+    self.k9_lat_limits = None       # 옆가속·저크 한도(LatAccelMaxLow/High, LatJerkMax)
+    self.k9_sr_high = 100.0         # 속도별 조향비(SteerRatioHighSpeedRate, 100 = 변화 없음)
+    self.k9_sr_auto_on = False
+    self.k9_grade_on = False
+    self.k9_ot_ramp = OvertakeRamp()  # K9(12-25): 추월 중 최종 가속 명령이 튀지 않게
+    self.k9_grade = GradeComp()       # K9(12-24): 오르막·내리막 가감속 자동 보정(K9GradeComp)
+    self.k9_sr_auto = K9AutoSteerRatio(self.CP.steerRatio)   # K9(12-24): 조향비 자동 맞춤(K9SrAuto)
+    self.k9_lat_frame = 0
     self.lateral_startup = LateralStartupGate()
     self.lateral_started = False
 
@@ -127,7 +139,8 @@ class Controls:
     # Invalid persisted rates still fall back to the unscaled learned ratio.
     sr = resolve_vehicle_model_steer_ratio(lp.steerRatio,
                                            self.params.get_float("SteerRatioRate"),
-                                           self.params.get_float("CustomSR"))
+                                           self.params.get_float("CustomSR") * self.k9_sr_auto.update(DT_CTRL, self.k9_sr_auto_on, lp.steerRatio, bool(lateral_ready and getattr(lp, "steerRatioValid", False)), CS.vEgo),
+                                           self.k9_sr_high, CS.vEgo)
     self.VM.update_geometry(getattr(lp, "centerToFrontRatio", 0.0))
     self.VM.update_params(x, sr)
 
@@ -173,6 +186,8 @@ class Controls:
     actuators = CC.actuators
 
     set_lane_change_blinkers(CC, model_v2.meta)
+    if self.CP.carFingerprint == "KIA_K9":
+      set_k9_blinkers(CC, model_v2.meta, self.sm.alive['modelV2'] and self.sm.valid['modelV2'])
 
     if not CC.latActive:
       self.LaC.reset()
@@ -186,9 +201,30 @@ class Controls:
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
     t_since_plan = (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL
     parallax = carrot_cruise_candidate(self.sm, CS, CC.longActive, time.monotonic(), self.params)
-    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'], parallax)
+    loc_limits = pid_accel_limits
+    try:
+      if not CC.longActive:
+        self.k9_ot_ramp.value = None
+      k9_ot = self.k9_ot_ramp.update(DT_CTRL, model_v2.meta.desireLog if CC.longActive else "", CS.vEgo, float(long_plan.aTarget),
+                                     release=float(pid_accel_limits[1]) - OUTPUT_MARGIN)
+      if k9_ot is not None:
+        loc_limits = (pid_accel_limits[0], min(pid_accel_limits[1], k9_ot + OUTPUT_MARGIN))
+    except Exception:
+      self.k9_ot_ramp.value = None
+    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, loc_limits, t_since_plan, self.sm['radarState'], parallax)
     actuators.parallaxActive = parallax is not None
     actuators.longControlState = self.LoC.long_control_state
+    try:
+      lead = self.sm['radarState'].leadOne
+      k9_ned = self.calibrated_pose.orientation.xyz.tolist() if self.calibrated_pose is not None else []
+      k9_ok = (self.k9_grade_on and CC.longActive and self.LoC.long_control_state == LongCtrlState.pid and parallax is None
+               and self.CP.openpilotLongitudinalControl and not CS.gasPressed and not CS.brakePressed and CS.softHoldActive == 0 and not long_plan.shouldStop)
+      k9_add = self.k9_grade.update(DT_CTRL, k9_ok, float(accel), CS.vEgo, k9_ned, float(lead.dRel) if lead.status else None,
+                                    CC.longActive and not CS.gasPressed and not CS.brakePressed)
+      if k9_add != 0.0:
+        accel = min(max(float(accel) + k9_add, min(float(accel), pid_accel_limits[0])), max(float(accel), pid_accel_limits[1]))
+    except Exception:
+      self.k9_grade.reset()
     actuators.accel = float(accel)
     actuators.aTarget = float(aTarget)
     actuators.jerk = float(jerk)
@@ -229,10 +265,42 @@ class Controls:
         new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
     else:
       target_curvature = model_v2.action.desiredCurvature
+      # K9(ad2das 포크): 차선 중앙 학습 보정 곡률을 더함. 꺼짐이거나 0.3초 넘게 오래된 값이면 정확히 0
+      blend_fresh = self.sm.seen['lateralPlan'] and (self.sm.frame - self.sm.recv_frame['lateralPlan']) * DT_CTRL < 0.3
+      blend_curvature = float(lat_plan.laneCenterBlendCurvature) if blend_fresh else 0.0
+      if math.isfinite(blend_curvature):
+        target_curvature = target_curvature + blend_curvature
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
       new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
 
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    # K9(12-22): 한도 설정은 0.5초마다 다시 읽음. 기본값(45/30/50)이면 원래 상수와 같음
+    if self.k9_lat_frame % 50 == 0 or self.k9_lat_limits is None:
+      self.k9_lat_limits = read_lat_accel_limits(self.params)
+      try:
+        self.k9_sr_high = float(self.params.get_int("SteerRatioHighSpeedRate"))
+      except Exception:
+        self.k9_sr_high = 100.0
+      try:
+        self.k9_grade_on = self.params.get_int("K9GradeComp") > 0
+      except Exception:
+        self.k9_grade_on = False
+      try:
+        self.k9_sr_auto_on = self.params.get_int("K9SrAuto") > 0
+      except Exception:
+        self.k9_sr_auto_on = False
+    self.k9_lat_frame += 1
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
+                                                               *self.k9_lat_limits)
+    # 커브 진입 선행 조향: 차선변경·깜빡이·핸들 조작 중에는 0. 조향 제어기 입력에만 더함
+    if self.k9_entry_lead is None:
+      self.k9_entry_lead = EntryLeadCorrector(self.params)
+    k9_lead = self.k9_entry_lead.update(
+      self.desired_curvature, CS.vEgo, CC.latActive and not self.is_vw_meb,
+      bool(CS.steeringPressed or CS.leftBlinker or CS.rightBlinker or model_v2.meta.desire != log.Desire.none or
+           model_v2.meta.laneChangeState != log.LaneChangeState.off))
+    if k9_lead != 0.0:   # 교차검증(12-22): 더한 뒤에도 옆가속 한도 안(저크 한도는 진입 선행의 목적상 적용하지 않음)
+      k9_sum, _ = clip_curvature(CS.vEgo, self.desired_curvature + k9_lead, self.desired_curvature + k9_lead, lp.roll, *self.k9_lat_limits)
+      k9_lead = k9_sum - self.desired_curvature
 
     actuators.curvature = float(self.desired_curvature)
 
@@ -268,7 +336,7 @@ class Controls:
     # 주의: MEB는 위 곡률 PID가 실제 조향을 만들고, 아래 LaC(LatControlAngle)와 lac_log는
     # 파이프라인 형식 유지를 위한 더미임 (로그의 angleState는 실제 제어 상태가 아님).
     steer, steeringAngleDeg, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
-                                                       self.steer_limited_by_safety, self.desired_curvature,
+                                                       self.steer_limited_by_safety, self.desired_curvature + k9_lead,
                                                        CC, curvature_limited,
                                                        model_data=self.sm['modelV2'])
     actuators.torque = float(steer)

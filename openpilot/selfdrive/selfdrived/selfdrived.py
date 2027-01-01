@@ -19,7 +19,7 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.car.car_specific import CarSpecificEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.camera_config import get_camera_packets
-from openpilot.selfdrive.selfdrived.events import Events, ET, EmptyAlert
+from openpilot.selfdrive.selfdrived.events import Events, ET, EmptyAlert, k9_hints
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.impact_detector import ImpactDetector
@@ -111,6 +111,7 @@ class SelfdriveD:
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
 
+    self.k9_hints = k9_hints     # K9(12-25)
     # read params
     self.is_metric = self.params.get_bool("IsMetric")
     self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
@@ -172,6 +173,8 @@ class SelfdriveD:
     self.ignored_processes = set()
     if HARDWARE.get_device_type() == 'tici' and os.path.exists('/dev/nvme0'):
       self.ignored_processes = {'loggerd', }
+    # K9(12-22): 차선 색 인식은 기록 전용. 이 프로그램이 죽어도 자율주행 경고·해제로 이어지지 않게 함
+    self.ignored_processes = set(self.ignored_processes) | {'k9_lane_color'}
 
     # Determine startup event
     self.startup_event = EventName.startup #if build_metadata.openpilot.comma_remote and build_metadata.tested_channel else EventName.startupMaster
@@ -375,6 +378,75 @@ class SelfdriveD:
 
     self.update_atc_events()
 
+    # K9: 앞차 회피 알림 (desire_helper가 modelV2.meta.desireLog에 " |K9AV:PROMPT:<이유>:<방향>"을 싣는다)
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog.replace(" |K9AV:ASK:", " |K9AV:PROMPT:")   # ASK: 깜빡이를 켤 때까지 이어지는 추월 안내
+      if " |K9AV:PROMPT:" in k9_log and self.sm['modelV2'].meta.laneChangeState == LaneChangeState.off:
+        k9_prompt = k9_log.split(" |K9AV:PROMPT:", 1)[1].split(" |", 1)[0]
+        k9_event = {"slow:laneLeft": EventName.k9OvertakeLeft, "stopped:laneLeft": EventName.k9AvoidLeft,
+                    "stopped:laneRight": EventName.k9AvoidRight, "return:laneRight": EventName.k9ReturnRight,
+                    "cancel:laneRight": EventName.k9ReturnRight}.get(k9_prompt)
+        if k9_event is not None:
+          self.events.add(k9_event)
+    except Exception:
+      pass
+
+    # K9 NOO: 미리 차로 옮기기 예고
+    try:
+      k9_log = self.sm['modelV2'].meta.desireLog
+      if " |K9NOOP:" in k9_log:
+        self.events.add(EventName.k9NooLeft if k9_log.split(" |K9NOOP:", 1)[1][:1] == 'L' else EventName.k9NooRight)
+    except Exception:
+      pass
+
+    # K9(12-23): 고속도로 합류 안내(옆이 비었을 때만)
+    try:
+      if " |K9MGP:WAIT" in self.sm['modelV2'].meta.desireLog:
+        self.events.add(EventName.k9MergeLeft)
+    except Exception:
+      pass
+
+    # K9(12-24): 카메라가 차선을 놓침 / K9(12-25): 차선 없는 길, 회전이 모자란 까닭(화면 글만, k9_hints.py)
+    try:
+      k9_md, k9_cm, k9_ctl = self.sm['modelV2'], self.sm['carrotMan'], self.sm['controlsState']
+      k9_on = bool(self.sm.alive['modelV2'] and self.sm['carControl'].latActive)
+      k9_near = self.sm.alive['carrotMan'] and int(k9_cm.xTurnInfo) in (1, 2, 3, 4) and -50.0 < float(k9_cm.xDistToTurn) < 60.0
+      k9_key = self.k9_hints.update(DT_CTRL, CS, k9_on, [float(x) for x in list(k9_md.laneLineProbs)[1:3]],
+                                    k9_md.meta.laneChangeState != LaneChangeState.off, k9_near,
+                                    float(k9_ctl.desiredCurvature), float(k9_ctl.curvature), float(self.sm['carControl'].actuators.torque))
+    except Exception:
+      self.k9_hints.key = k9_key = ""
+    try:
+      if k9_key or " |K9CAMP:" in self.sm['modelV2'].meta.desireLog:
+        self.events.add(EventName.k9CamPoor)
+    except Exception:
+      pass
+
+    # K9: 경로 차선변경(진출·회전 준비)이 1초 넘게 대기 중이면 화면에 알림
+    try:
+      k9_atc = str(self.sm['carrotMan'].atcType) if self.sm.alive['carrotMan'] else ''
+      k9_wait = (self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange and
+                 k9_atc in ('fork right', 'fork left', 'atc right', 'atc left'))
+      self._k9_wait_frames = getattr(self, '_k9_wait_frames', 0) + 1 if k9_wait else 0
+      if self._k9_wait_frames > 100:
+        self.events.add(EventName.k9ExitWaitRight if 'right' in k9_atc else EventName.k9ExitWaitLeft)
+    except Exception:
+      pass
+
+    # K9: 오토크루즈 켜짐/꺼짐이 바뀌면 화면에 안내(오토크루즈 설정이 0이면 안내하지 않음)
+    try:
+      k9_cancel = bool(self.sm['carState'].cruiseCancelState)
+      k9_prev = getattr(self, '_k9_cancel_prev', None)
+      if k9_prev is not None and k9_cancel != k9_prev:
+        self._k9_ac_frames = 20 if self.params.get_int("AutoCruiseControl") != 0 else 0
+        self._k9_ac_event = EventName.k9AutoCruiseOff if k9_cancel else EventName.k9AutoCruiseOn
+      self._k9_cancel_prev = k9_cancel
+      if getattr(self, '_k9_ac_frames', 0) > 0:
+        self._k9_ac_frames -= 1
+        self.events.add(self._k9_ac_event)
+    except Exception:
+      pass
+
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection
@@ -384,7 +456,7 @@ class SelfdriveD:
       else:
         if direction == LaneChangeDirection.left:
           self.events.add(EventName.preLaneChangeLeft)
-        else:
+        elif direction == LaneChangeDirection.right:   # K9(12-25): 방향이 아직 없는 첫 순간에 '오른쪽'이 뜨던 것
           self.events.add(EventName.preLaneChangeRight)
     elif self.sm['modelV2'].meta.laneChangeState in (LaneChangeState.laneChangeStarting,
                                                     LaneChangeState.laneChangeFinishing):

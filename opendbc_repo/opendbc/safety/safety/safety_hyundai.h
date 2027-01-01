@@ -71,6 +71,182 @@ static const PedalInterceptorLimits HYUNDAI_RAY_PEDAL_INTERCEPTOR_LIMITS = {
   .driver_threshold1 = 272U, .driver_threshold2 = 513U,
 };
 
+// ---- K9 깜빡이: 주차 시험(P단·정차·비인게이지, 3초) + 주행 자동 점등(D단, 한 번에 120초까지)(2026-12-22) ----
+// Idea and frame layout from ssikssik/openpilot carrot-ssikssik (MIT).
+// A forged CGW1 (0x541) equal to the car's own newest one except for the lever side and that side's lamp bit is held
+// and sent right behind the next stock CGW1, so it never starts together with the BCM's own 10 Hz frame.
+#define K9_BLINKER_MAX_AGE_US 250000U   // gear, wheels and stock CGW1 must all be this fresh
+#define K9_BLINKER_TRIAL_US 3000000U    // parked: one trial; re-armed only after 1 s without any request
+#define K9_BLINKER_DRIVE_US 120000000U  // gear D: one session (waiting at a turn included), same re-arm rule
+static struct {
+  bool enabled, stock_valid, park, drive, still, active, cutoff, asked, held;
+  uint8_t stock[8];
+  uint32_t stock_ts, gear_ts, wheel_ts, trial_ts, ask_ts, held_ts;
+  CANPacket_t pkt;
+} k9_blinker;
+
+// ---- K9 옆 카메라: 계기판에 후측방 카메라 화면만 부름(깜빡이·화살표 신호는 보내지 않음)(2026-12-24) ----
+// 0x4BA byte 0: 1 = off, 2 = left, 3 = right (K9 rlog 00000201). Only byte 0 may differ from the car's own newest frame,
+// and only while the car itself says "off", so the driver's own turn signal always wins. Sent right behind the stock frame.
+#define K9_SIDECAM_MAX_AGE_US 1500000U   // stock is about 2 Hz
+static struct {
+  bool stock_valid, held;
+  uint8_t stock[8];
+  uint32_t stock_ts, held_ts;
+  CANPacket_t pkt;
+} k9_sidecam;
+
+static void k9_blinker_init(bool enabled) {
+  k9_sidecam = (__typeof__(k9_sidecam)){0};
+  k9_blinker = (__typeof__(k9_blinker)){0};
+  k9_blinker.enabled = enabled;
+}
+
+static bool k9_blinker_parked(uint32_t now) {
+  return !controls_allowed && !relay_malfunction && k9_blinker.park && k9_blinker.still &&
+         (get_ts_elapsed(now, k9_blinker.gear_ts) <= K9_BLINKER_MAX_AGE_US) &&
+         (get_ts_elapsed(now, k9_blinker.wheel_ts) <= K9_BLINKER_MAX_AGE_US);
+}
+
+static bool k9_blinker_driving(uint32_t now) {
+  return !relay_malfunction && k9_blinker.drive && (get_ts_elapsed(now, k9_blinker.gear_ts) <= K9_BLINKER_MAX_AGE_US);
+}
+
+// msg = stock frame + lever side (byte 5: 0x04 left, 0x02 right) + optionally that side's lamp (byte 2 0x08 / byte 7 0x40).
+// The driver's own lever or the hazard switch in the stock frame always wins.
+static bool k9_blinker_fits(const CANPacket_t *msg, const uint8_t *stock) {
+  uint8_t lever = GET_BYTE(msg, 5) & 0x06U;
+  uint8_t left = GET_BYTE(msg, 2) & 0x18U;
+  uint8_t right = GET_BYTE(msg, 7) & 0xC0U;
+  bool fits = ((lever == 0x04U) && ((left & 0x10U) == 0U) && (right == 0U)) ||
+              ((lever == 0x02U) && (left == 0U) && ((right & 0x80U) == 0U));
+  fits = fits && ((stock[4] & 0x06U) == 0U) && ((stock[5] & 0x06U) == 0U);
+  for (int i = 0; i < 8; i++) {
+    uint8_t mask = (i == 2) ? 0xE7U : ((i == 5) ? 0xF9U : ((i == 7) ? 0x3FU : 0xFFU));
+    fits = fits && ((GET_BYTE(msg, i) & mask) == (stock[i] & mask));
+  }
+  return fits;
+}
+
+static bool k9_sidecam_allowed(uint32_t now) {
+  return k9_blinker.enabled && !relay_malfunction && (k9_blinker.drive || (k9_blinker.park && k9_blinker.still)) &&
+         (get_ts_elapsed(now, k9_blinker.gear_ts) <= K9_BLINKER_MAX_AGE_US) &&
+         (get_ts_elapsed(now, k9_blinker.wheel_ts) <= K9_BLINKER_MAX_AGE_US);
+}
+
+static bool k9_sidecam_fits(const CANPacket_t *msg, const uint8_t *stock) {
+  bool fits = (stock[0] == 1U) && ((GET_BYTE(msg, 0) == 2U) || (GET_BYTE(msg, 0) == 3U));
+  for (int i = 1; i < 8; i++) {
+    fits = fits && (GET_BYTE(msg, i) == stock[i]);
+  }
+  return fits;
+}
+
+static bool k9_sidecam_tx(const CANPacket_t *msg) {
+  uint32_t now = microsecond_timer_get();
+  bool ok = k9_sidecam_allowed(now) && k9_sidecam.stock_valid && (GET_BUS(msg) == 0) && (GET_LEN(msg) == 8) &&
+            (get_ts_elapsed(now, k9_sidecam.stock_ts) <= K9_SIDECAM_MAX_AGE_US) && k9_sidecam_fits(msg, k9_sidecam.stock);
+  if (ok) {
+    k9_sidecam.pkt = *msg;
+    k9_sidecam.held = true;
+    k9_sidecam.held_ts = now;
+    extern bool safety_tx_buffered_for_fwd;
+    safety_tx_buffered_for_fwd = true;   // held here, not queued: k9_blinker_rx_tx sends it
+  }
+  return ok;
+}
+
+static bool k9_sidecam_rx_tx(const CANPacket_t *to_push, CANPacket_t *to_send) {
+  uint32_t now = microsecond_timer_get();
+  bool send = k9_sidecam.held && k9_sidecam_allowed(now) && (GET_LEN(to_push) == 8) &&
+              (get_ts_elapsed(now, k9_sidecam.held_ts) < 150000U) && k9_sidecam_fits(&k9_sidecam.pkt, to_push->data);
+  k9_sidecam.held = false;
+  if (send) {
+    *to_send = k9_sidecam.pkt;
+  }
+  return send;
+}
+
+static void k9_blinker_rx(const CANPacket_t *to_push) {
+  if (k9_blinker.enabled && (GET_BUS(to_push) == 0) && (GET_LEN(to_push) == 8)) {
+    uint32_t now = microsecond_timer_get();
+    int addr = GET_ADDR(to_push);
+    if (addr == 0x541) {
+      for (int i = 0; i < 8; i++) {
+        k9_blinker.stock[i] = GET_BYTE(to_push, i);
+      }
+      k9_blinker.stock_valid = true;
+      k9_blinker.stock_ts = now;
+    } else if (addr == 0x4BA) {
+      for (int i = 0; i < 8; i++) {
+        k9_sidecam.stock[i] = GET_BYTE(to_push, i);
+      }
+      k9_sidecam.stock_valid = true;
+      k9_sidecam.stock_ts = now;
+    } else if (addr == 0x367) {  // LVR12 CF_Lvr_Gear, P = 0 (K9 rlog 000001f8)
+      k9_blinker.park = (GET_BYTE(to_push, 4) & 0xFU) == 0U;
+      k9_blinker.drive = (GET_BYTE(to_push, 4) & 0xFU) == 5U;   // D = 5 (K9 rlog)
+      k9_blinker.gear_ts = now;
+    } else if (addr == 0x386) {  // WHL_SPD11: all four wheels exactly zero
+      k9_blinker.still = true;
+      for (int i = 0; i < 8; i += 2) {
+        k9_blinker.still = k9_blinker.still && ((GET_BYTES(to_push, i, 2) & 0x3FFFU) == 0U);
+      }
+      k9_blinker.wheel_ts = now;
+    } else {
+    }
+  }
+}
+
+static bool k9_blinker_tx(const CANPacket_t *msg) {
+  uint32_t now = microsecond_timer_get();
+  // rejected requests count as activity too: a sender that never stops cannot re-arm itself
+  if (k9_blinker.asked && (get_ts_elapsed(now, k9_blinker.ask_ts) >= 1000000U)) {
+    k9_blinker.active = false;
+    k9_blinker.cutoff = false;
+  }
+  k9_blinker.asked = true;
+  k9_blinker.ask_ts = now;
+  bool driving = k9_blinker_driving(now);
+  if (k9_blinker.active && (get_ts_elapsed(now, k9_blinker.trial_ts) >= (driving ? K9_BLINKER_DRIVE_US : K9_BLINKER_TRIAL_US))) {
+    k9_blinker.cutoff = true;
+  }
+  bool ok = k9_blinker.enabled && !k9_blinker.cutoff && k9_blinker.stock_valid && (driving || k9_blinker_parked(now)) &&
+            (GET_BUS(msg) == 0) && (GET_LEN(msg) == 8) &&
+            (get_ts_elapsed(now, k9_blinker.stock_ts) <= K9_BLINKER_MAX_AGE_US) &&
+            k9_blinker_fits(msg, k9_blinker.stock);
+  if (ok) {
+    if (!k9_blinker.active) {
+      k9_blinker.active = true;
+      k9_blinker.trial_ts = now;
+    }
+    k9_blinker.pkt = *msg;
+    k9_blinker.held = true;
+    k9_blinker.held_ts = now;
+    extern bool safety_tx_buffered_for_fwd;
+    safety_tx_buffered_for_fwd = true;   // held here, not queued: k9_blinker_rx_tx sends it
+  }
+  return ok;
+}
+
+static bool k9_blinker_rx_tx(const CANPacket_t *to_push, CANPacket_t *to_send) {
+  bool send = false;
+  if ((GET_BUS(to_push) == 0) && (GET_ADDR(to_push) == 0x4BA)) {
+    send = k9_sidecam_rx_tx(to_push, to_send);
+  }
+  if (k9_blinker.held && (GET_BUS(to_push) == 0) && (GET_ADDR(to_push) == 0x541)) {
+    uint32_t now = microsecond_timer_get();
+    k9_blinker.held = false;
+    // everything is checked again against the stock frame it rides behind
+    send = k9_blinker.enabled && (k9_blinker_driving(now) || k9_blinker_parked(now)) && (GET_LEN(to_push) == 8) &&
+           (get_ts_elapsed(now, k9_blinker.held_ts) < 150000U) && k9_blinker_fits(&k9_blinker.pkt, to_push->data);
+    if (send) {
+      *to_send = k9_blinker.pkt;
+    }
+  }
+  return send;
+}
+
 static uint8_t hyundai_get_counter(const CANPacket_t *to_push) {
   int addr = GET_ADDR(to_push);
 
@@ -153,6 +329,8 @@ static uint32_t hyundai_compute_checksum(const CANPacket_t *to_push) {
 static void hyundai_rx_hook(const CANPacket_t *to_push) {
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
+
+  k9_blinker_rx(to_push);
 
   // SCC12 is on bus 2 for camera-based SCC cars, bus 0 on all others
   if (addr == 0x421) {
@@ -243,6 +421,13 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
 
   bool tx = true;
   int addr = GET_ADDR(to_send);
+
+  if (addr == 0x541) {
+    return k9_blinker_tx(to_send);
+  }
+  if (addr == 0x4BA) {
+    return k9_sidecam_tx(to_send);
+  }
 
   if (hyundai_pedal_interceptor) {
     // Reject before the existing SCC hook can change controls_allowed, even
@@ -495,6 +680,19 @@ static safety_config hyundai_init_carrot(bool legacy_car) {
         if(legacy_car) ret = BUILD_SAFETY_CFG(hyundai_rx_checks_legacy, HYUNDAI_TX_MSGS);
         else ret = BUILD_SAFETY_CFG(hyundai_rx_checks, HYUNDAI_TX_MSGS);
     }
+    if (k9_blinker.enabled) {
+        // same allowlist as above plus the turn-signal frame and the cluster side-camera frame
+        static CanMsg k9_tx_msgs[(sizeof(HYUNDAI_TX_MSGS) / sizeof(HYUNDAI_TX_MSGS[0])) + 2U];
+        if ((ret.tx_msgs_len + 2) <= (int)(sizeof(k9_tx_msgs) / sizeof(k9_tx_msgs[0]))) {
+            for (int i = 0; i < ret.tx_msgs_len; i++) {
+                k9_tx_msgs[i] = ret.tx_msgs[i];
+            }
+            k9_tx_msgs[ret.tx_msgs_len] = (CanMsg){0x541, 0, 8};
+            k9_tx_msgs[ret.tx_msgs_len + 1] = (CanMsg){0x4BA, 0, 8};
+            ret.tx_msgs = k9_tx_msgs;
+            ret.tx_msgs_len += 2;
+        }
+    }
     return ret;
 }
 
@@ -521,6 +719,7 @@ static safety_config hyundai_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  k9_blinker_init(false);
   hyundai_legacy = false;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_healthy = false;
@@ -586,6 +785,7 @@ static safety_config hyundai_legacy_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  k9_blinker_init(GET_FLAG(param, 1024U));  // HyundaiSafetyFlags.K9_BLINKER_TEST, legacy mode only
   hyundai_legacy = true;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_rx = NULL;
@@ -611,6 +811,7 @@ const safety_hooks hyundai_legacy_hooks = {
   .init = hyundai_legacy_init,
   .rx = hyundai_rx_hook,
   .tx = hyundai_tx_hook,
+  .rx_tx = k9_blinker_rx_tx,
   .fwd = hyundai_fwd_hook,
   .get_counter = hyundai_get_counter,
   .get_checksum = hyundai_get_checksum,

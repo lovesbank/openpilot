@@ -8,6 +8,8 @@ from opendbc.car import Bus, CanData, DT_CTRL, apply_driver_steer_torque_limits,
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai import hyundaicanfd, hyundaican
 from opendbc.car.hyundai.carstate import CarState
+from opendbc.car.hyundai.k9_blinker_test import K9AutoBlinker, K9BlinkerTest
+from opendbc.car.hyundai.k9_side_cam import K9SideCam
 from opendbc.car.hyundai.stopping import CanfdStopping
 from opendbc.car.hyundai.steering_handover import SteeringHandover
 from opendbc.car.carlog import carlog
@@ -274,6 +276,11 @@ class CarController(CarControllerBase):
     self.is_ldws_car = Params().get_bool("IsLdwsCar")
     self.enable_corner_radar = 0
     self.paddle_mode = Params().get_int("PaddleMode")
+    self.k9_blinker_test = K9BlinkerTest() if CP.carFingerprint == CAR.KIA_K9 else None
+    self.k9_blinker_select = -1   # 아직 안 읽음
+    self.k9_auto_blinker = K9AutoBlinker()
+    self.k9_auto_blinker_on = False
+    self.k9_side_cam, self.k9_side_cam_mode = K9SideCam(), 0
 
     self.steerDeltaUpOrg = self.steerDeltaUp = self.steerDeltaUpLC = self.params.STEER_DELTA_UP
     self.steerDeltaDownOrg = self.steerDeltaDown = self.steerDeltaDownLC = self.params.STEER_DELTA_DOWN
@@ -362,11 +369,26 @@ class CarController(CarControllerBase):
     if self.frame % 50 == 0:
       params = Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
+      self.hyundai_jerk.k9_brake_band = params.get_int("K9BrakeBand")
+      if self.k9_blinker_test is not None:
+        self.k9_blinker_select = params.get_int("K9BlinkerTest")
+        if self.k9_blinker_test.passed:
+          # 1: 주차 시험에서 차가 등을 켰다고 스스로 표시함. 2: 끝까지 보냈지만 표시 없음(한 번 1이 됐으면 유지)
+          if self.k9_blinker_test.passed == 1 or params.get_int("K9BlinkerParkOk") != 1:
+            params.put_int("K9BlinkerParkOk", self.k9_blinker_test.passed)
+          self.k9_blinker_test.passed = 0
+        # 주행 중 자동 점등: 설정 1 = 주차 시험에서 차가 등을 켰다고 표시한 차만, 2 = 진욱님이 바깥 등을 눈으로 확인하고 직접 켬
+        auto, park_ok = params.get_int("K9AutoBlinker"), params.get_int("K9BlinkerParkOk")
+        self.k9_side_cam_mode = params.get_int("K9SideCam")
+        # 옆 카메라를 쓰면 깜빡이(화살표·소리) 신호는 보내지 않음(진욱님 12-24: 카메라만 켜져야 함)
+        self.k9_auto_blinker_on = self.k9_side_cam_mode == 0 and ((auto == 1 and park_ok == 1) or (auto >= 2 and park_ok >= 1))
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
       steerDeltaDown = params.get_int("CustomSteerDeltaDown")
       steerDeltaUpLC = params.get_int("CustomSteerDeltaUpLC")
       steerDeltaDownLC = params.get_int("CustomSteerDeltaDownLC")
+      # K9(12-19): 교차로 회전 중에만 핸들 감는 속도. 판다 안전 한도(10) 안으로 자름. 0이면 원래대로
+      self.k9_turn_delta_up = min(10, max(0, params.get_int("K9TurnSteerDeltaUp")))
       if steerMax > 0:
         self.params.STEER_MAX = steerMax
       if steerDeltaUp > 0:
@@ -414,6 +436,11 @@ class CarController(CarControllerBase):
     if hud_control.modelDesire in [3,4]:
       self.params.STEER_DELTA_UP = self.steerDeltaUpLC
       self.params.STEER_DELTA_DOWN = self.steerDeltaDownLC
+    elif (hud_control.modelDesire in [1, 2] and getattr(self, "k9_turn_delta_up", 0) > self.steerDeltaUp and
+          CS.out.vEgo < 30 / 3.6):
+      # K9: 교차로 좌·우회전(모델 의도 turnLeft/turnRight, 시속 30 아래)에서만 핸들을 더 빨리 감아 끝까지 돌게
+      self.params.STEER_DELTA_UP = self.k9_turn_delta_up
+      self.params.STEER_DELTA_DOWN = self.steerDeltaDown
     else:
       self.params.STEER_DELTA_UP = self.steerDeltaUp
       self.params.STEER_DELTA_DOWN = self.steerDeltaDown
@@ -798,6 +825,23 @@ class CarController(CarControllerBase):
       if pedal_message is not None:
         can_sends.append(pedal_message)
 
+    if self.k9_blinker_test is not None:   # K9 깜빡이: 주차 시험 + 주행 중 자동 점등
+      parked = (CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.standstill and CS.out.vEgoRaw == 0.0 and
+                not CC.enabled and not CC.latActive and not CC.longActive)
+      can_sends.extend(self.k9_blinker_test.update(self.k9_blinker_select if self.k9_side_cam_mode == 0 else -1, now_nanos, CS.k9_cgw1_raw, CS.k9_cgw1_ts, parked))
+      side = (1 if CC.leftBlinker else 2) if self.k9_auto_blinker_on and CC.leftBlinker != CC.rightBlinker else 0
+      own = self.k9_auto_blinker.update(side, now_nanos, CS.k9_cgw1_raw, CS.k9_cgw1_ts,
+                                        CS.out.gearShifter == structs.CarState.GearShifter.drive)
+      if own:
+        CS.k9_own_lamp.sent(side)   # carstate가 차가 켠 등을 운전자 깜빡이로 세지 않게
+        can_sends.extend(own)
+      cam_side = (1 if CC.leftBlinker else 2) if CC.leftBlinker != CC.rightBlinker else 0
+      can_sends.extend(self.k9_side_cam.update(self.k9_side_cam_mode, cam_side, now_nanos,
+                                               CS.out.gearShifter == structs.CarState.GearShifter.drive,
+                                               CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.vEgoRaw == 0.0,
+                                               CS.out.leftBlinker or CS.out.rightBlinker,
+                                               CS.out.leftBlindspot, CS.out.rightBlindspot))
+
     self.runtime_timing.mark('hyundai_can_remaining')
     new_actuators = actuators.as_builder()
     new_actuators.torque = apply_torque / self.params.STEER_MAX
@@ -980,6 +1024,20 @@ class CarController(CarControllerBase):
       self.button_spamming_count = 0
     return 0
 
+def k9_brake_band_upper(cb_upper, accel, v_ego, mode=1):
+  # K9(2027-01-01, 주행 00000215 14:58 정체와 최근 69구간 감속 2,072장면): 차(ESC)는 감속 명령을 그대로 따르지 않고
+  # 명령 + ComfortBandUpper 까지만 맞춤. 띠가 0.9 + 0.2*accel 이라 명령 -0.67이면 위끝이 +0.10 → 브레이크를 전혀 안 잡아도 됨
+  # → 시속 2로 기어가며 앞차에 1.3m까지 붙음. 저속(시속 2~11)에서 차 센서 감속은 띠 위끝 바로 안쪽이었음
+  # (명령 -0.87 → 위끝 -0.15, 센서 -0.23 / -1.12 → -0.45, -0.63 / -1.39 → -0.77, -0.87).
+  # 그래서 감속 명령일 때 저속에서만 띠 위쪽을 좁힘: 명령 -0.3에서 0.175, -1.4 이하 0.45(순정 오픈파일럿은 0).
+  # 시속 20까지 전부, 40부터는 원래대로(고속 주행의 가벼운 타력 주행은 그대로). 가속 명령과 띠 아래쪽은 그대로.
+  if mode <= 0 or accel >= 0.0:
+    return cb_upper
+  tight = float(np.interp(accel, [-1.4, -0.3, 0.0], [0.45, 0.175, cb_upper]))
+  w = float(np.interp(v_ego * 3.6, [20.0, 40.0], [1.0, 0.0]))
+  return min(cb_upper, cb_upper + (tight - cb_upper) * w)
+
+
 class HyundaiJerk:
   def __init__(self):
     self.params = Params()
@@ -987,6 +1045,7 @@ class HyundaiJerk:
     self.jerk_u = self.jerk_l = 0.0
     self.cb_upper = self.cb_lower = 0.0
     self.jerk_u_min = 0.5
+    self.k9_brake_band = 1   # K9BrakeBand: 저속에서 감속 명령의 허용 오차 띠를 좁힘(0이면 원래대로)
     self.carrot_cruise = 1
     self.carrot_cruise_accel = 0.0
     self.accel_request_history = deque(maxlen=max(1, round(CANFD_JERK_ERROR_DELAY / DT_CTRL)))
@@ -1063,4 +1122,5 @@ class HyundaiJerk:
         self.jerk_l = min(max(1.0, -self.jerk * 4.0), jerk_max_l)
         self.cb_upper = np.clip(0.9 + accel * 0.2, 0, 1.2)
         self.cb_lower = np.clip(0.8 + accel * 0.2, 0, 1.2)
+        self.cb_upper = k9_brake_band_upper(float(self.cb_upper), float(accel), float(CS.out.vEgo), self.k9_brake_band)
 

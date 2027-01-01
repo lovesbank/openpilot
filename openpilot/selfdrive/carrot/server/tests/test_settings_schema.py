@@ -278,7 +278,7 @@ def test_fixed_tuning_catalog_hides_longitudinal_pid_settings(settings, brand):
     for name in section["items"]
   }
 
-  assert hidden_names == hidden
+  assert hidden_names - K9_HIDDEN_HYUNDAI == hidden  # K9: 현대 차에서 효과 없는 항목은 따로 숨김
   assert hidden.isdisjoint(visible_names)
   assert hidden.isdisjoint(menu_names)
   assert all(
@@ -352,7 +352,7 @@ def test_ray_pedal_catalog_uses_identified_capability(settings, fingerprint, ped
   assert tuning <= {item["name"] for items in groups.values() for item in items}
   assert all(group["count"] == sum(not item.get("detail_parent") and not item.get("search_only")
                                   for item in filtered[group["group"]]) for group in counts)
-  assert hidden == (set() if expected else tuning)
+  assert hidden - K9_HIDDEN_HYUNDAI == (set() if expected else tuning)
 
 
 @pytest.mark.parametrize("car_params", [None, b"invalid"])
@@ -513,13 +513,14 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
   assert not elsewhere.intersection(names)
   steering = next(group for group in driving["groups"] if group["id"] == "STEER")
   lane_change = next(section for section in steering["sections"] if section["id"] == "STEER_LANECHANGE")
-  assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck"]
+  assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck",
+                                  "K9LeadAvoidMode", "K9OvertakeAccel", "K9OvertakeFast", "K9TunnelMode", "CcncLaneTypeDetection", "K9EdgeAvoidMode", "K9TruckShift", "K9RampMemMode", "K9CurveCenter"]  # K9 추가 항목
   assert set(general["sections"][0]["items"]) == {
     "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
-    "AutoTurnMapChange",
+    "AutoTurnMapChange", "K9AtcForkStartDist", "K9TurnMemMode", "K9TollMode", "K9BumpMode", "K9CamPoorMode", "K9ExitEarly", "K9LaneMemMode", "K9ForkCancelHold", "K9ForkLateCut", "K9CitySolidCross", "K9OvertakeBusBlock", "K9SignalPrep", "K9RainMode", "K9BlinkerTest", "K9SideCam", "K9BrakeBand", "K9OvertakeLever", "K9ExitMemMode", "K9StopObstacleMode", "K9HighwayRampMin", "AutoTurnControlHighwaySpeed",  # K9 추가 항목
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert (general["count"], stock["count"]) == (4, 9)
+  assert (general["count"], stock["count"]) == (25, 9)  # K9 항목 추가
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
@@ -880,3 +881,60 @@ def test_carrot_cruise_mode(params):
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:5]] == ['0:', '1:', '2:', '3:']
     assert 'Jetson' in item[key] and 'Parallax' in item[key]
+
+
+# K9(2026-12-19 진욱님 "메뉴에서 숨기기"): K9(CAN 방식, 순정 내비 신호 없음, 외부 HUD 없음)에서 효과 없는 항목.
+# 코드·값은 그대로 두고 웹 메뉴에서만 숨긴다(hidden_brands). 되돌리려면 carrot_settings.json에서 hidden_brands 를 지운다.
+K9_HIDDEN_HYUNDAI = {
+  "TeslaAutoTurnSignals", "TeslaAutoSpeedLimit", "TeslaCanTrafficStop", "TeslaManualLaneSignals", "TeslaModelDesireSignals",
+  "TeslaModelPathSignals", "HDPuse", "CcncClusterDisplay", "CcncTrafficBackground", "CanfdHDA2", "HyundaiCanfdClusterDirectTx",
+  "CanfdDebug", "VehicleSpeedCameraControlMode", "VehicleSpeedCameraDistanceTime", "ShowCameraWithCluster",
+  "CanfdBlinkerKick", "CanfdBlinkerKickMode", "CommaPedalEnabled", "HardwareC3xLite",
+}
+try:
+  import json as _json, os as _os
+  _sp = _os.path.join(_os.path.dirname(__file__), "..", "..", "..", "carrot_settings.json")
+  K9_HIDDEN_HYUNDAI |= {p["name"] for p in _json.load(open(_sp, encoding="utf-8"))["params"]
+                        if p["name"].startswith(("VehicleNavi", "ClusterHud", "ClusterNaviMap"))}
+except Exception:
+  pass
+
+
+def _k9_hidden_all(settings):
+  return K9_HIDDEN_HYUNDAI | {p["name"] for p in settings["params"]
+                              if p["name"].startswith(("VehicleNavi", "ClusterHud", "ClusterNaviMap"))}
+
+
+def test_k9_hides_unused_items_for_hyundai_only_in_menu(settings):
+  assert _k9_hidden_all(settings) == K9_HIDDEN_HYUNDAI
+  groups, by_name, groups_list = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  filtered, _counts, menu, hidden = filter_settings_catalog_for_brand(groups, groups_list, categories, "hyundai")
+  assert K9_HIDDEN_HYUNDAI <= hidden
+  visible = {i["name"] for items in filtered.values() for i in items}
+  assert K9_HIDDEN_HYUNDAI.isdisjoint(visible)
+  # K9에서 실제로 쓰이는 것은 그대로 보임(티맵·당근 내비 과속카메라 감속, 카메라 SCC, LDWS, 외부 깜빡이 장치용 표시)
+  assert {"AutoNaviSpeedCtrlMode", "AutoNaviSpeedDecelRate", "HyundaiCameraSCC", "IsLdwsCar", "AutoBlinkerControl",
+          "ManualLaneChangeIndicator"} <= visible
+
+
+def test_k9_items_explain_themselves_and_match_presets(params):
+  """K9 항목은 눌렀을 때 설명·적정값이 있어야 하고, 적정값은 차에 넣는 묶음 값과 같아야 한다."""
+  from openpilot.selfdrive.carrot.k9_presets import PRESETS
+  final = {k: int(v) for _, values in PRESETS for k, v in values.items() if isinstance(v, int)}
+  for p in params:
+    name = p["name"]
+    if name.startswith("K9") or "K9" in p["title"]:
+      assert "k9_value" in p, name
+      assert p["k9_detail"].startswith("■ 하는 일\n") and "\n\n■ 고르는 값\n" in p["k9_detail"], name
+      assert not any(word in p["k9_detail"] for word in ("니다.", "세요.")), name
+    if "k9_value" in p:
+      assert p["min"] <= p["k9_value"] <= p["max"], name
+    if name in final:
+      assert p.get("k9_value") == final[name], (name, "묶음 값을 바꾸면 k9_value와 k9_detail도 함께 고칠 것")
+
+
+def test_every_k9_item_is_reachable_in_the_menu(settings, params):
+  menu = json.dumps(settings["menu"], ensure_ascii=False)
+  missing = [p["name"] for p in params if "k9_detail" in p and menu.count(f'"{p["name"]}"') != 1]
+  assert not missing

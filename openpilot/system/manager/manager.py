@@ -95,6 +95,13 @@ def manager_init() -> UpdateStatus:
     if default_value is not None and params.get(k) is None:
       params.put(k, default_value)
 
+  try:  # K9: 진욱님이 정한 설정값을 업데이트 때 한 번만 적용(k9_presets.py)
+    from openpilot.selfdrive.carrot.k9_presets import apply_k9_presets
+    for _k, _old, _new in apply_k9_presets(params):
+      print(f"[K9 preset] {_k}: {_old} -> {_new}")
+  except Exception as _e:
+    print(f"[K9 preset] skipped: {_e}")
+
   get_stopping_speed(params, blocking=True)
   configure_wide_camera(params)
 

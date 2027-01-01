@@ -1,4 +1,5 @@
 import time
+import math
 import numpy as np
 from opendbc.car.lateral_geometry import LateralGeometry
 from openpilot.common.realtime import DT_MDL
@@ -14,6 +15,8 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_planner_2 import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_model_speed import LaneModelSpeedGuard
+from openpilot.selfdrive.controls.lib.k9_low_center import LowCenter  # K9
+from openpilot.selfdrive.controls.lib.lane_center_blend import LaneCenterBlend, dump_table, k9_offset_active, load_table  # K9: ad2das 포크
 from collections import deque
 
 TRAJECTORY_SIZE = 33
@@ -76,7 +79,16 @@ class LateralPlanner:
     self.reset_mpc(np.zeros(4))
     self.curve_speed = 0
     self.lane_model_speed_guard = LaneModelSpeedGuard(recovery_frames=int(1 / DT_MDL))
+    # K9(ad2das 포크): 차선 중앙 학습 보정(LaneCenterBlend) + 빠른 복귀(LaneRecenterAssist). 레인리스 주행에서만 작동
+    self.lane_center_blend_enabled = self.params.get_int("LaneCenterBlend") > 0
+    self.lane_center_blend = LaneCenterBlend(load_table(self.params.get("LaneCenterBlendMap")))
+    self.lane_center_blend_saved = dump_table(self.lane_center_blend.table)
+    self.lane_center_blend_save_frame = 0
+    self.lane_recenter_assist_enabled = self.params.get_int("LaneRecenterAssist") > 0
     self.laneless_only = True
+    # K9(12-25 진욱님): 저속 차로 중앙 잡기. 0 끔 / 1 셈만 / 2 적용
+    self.k9_low_center_mode = self.params.get_int("K9LowCenter")
+    self.k9_low_center = LowCenter()
 
   def reset_mpc(self, x0=None):
     if x0 is None:
@@ -94,6 +106,12 @@ class LateralPlanner:
       self.readParams = 10
       self.useLaneLineSpeedApply = sm['carState'].useLaneLineSpeed
       self.pathOffset = float(self.params.get_int("PathOffset")) * 0.01
+      blend_enabled = self.params.get_int("LaneCenterBlend") > 0
+      if blend_enabled and not self.lane_center_blend_enabled:
+        self.lane_center_blend.reset()
+      self.lane_center_blend_enabled = blend_enabled
+      self.lane_recenter_assist_enabled = self.params.get_int("LaneRecenterAssist") > 0
+      self.k9_low_center_mode = self.params.get_int("K9LowCenter")
       self.lateralPathCost = self.params.get_float("LatMpcPathCost") * 0.01
       self.lateralMotionCost = self.params.get_float("LatMpcMotionCost") * 0.01
       LATERAL_ACCEL_COST = self.params.get_float("LatMpcAccelCost") * 0.01
@@ -152,6 +170,8 @@ class LateralPlanner:
     self.LP.lane_width_left = md.meta.laneWidthLeft
     self.LP.lane_width_right = md.meta.laneWidthRight
     self.LP.curvature = measured_curvature
+    model_path_x = self.path_xyz[:, 0].copy()
+    model_path_y = self.path_xyz[:, 1].copy()
     self.path_xyz, self.lanelines_active = self.LP.get_d_path(sm['carState'], v_ego_car, self.t_idxs, self.path_xyz, self.curve_speed)
 
     if self.lanelines_active:
@@ -162,7 +182,51 @@ class LateralPlanner:
         align_first_yaw=None #md.orientation.z[0]  # 초기 정렬
       )
       
+    # K9(ad2das 포크): 차선 중앙 학습 보정. 차선변경·ATC 중엔 빠지고 학습도 멈춤. 30초마다 학습표 저장
+    try:
+      lane_change_active = (md.meta.desire != log.Desire.none or bool(carrot.atc_active) or
+                            md.meta.laneChangeState != log.LaneChangeState.off)
+      lat_active = bool(sm['carControl'].latActive) if sm.seen.get('carControl', False) else False
+      rec_enabled = self.lane_recenter_assist_enabled and not self.lanelines_active and not self.useLaneLineMode
+      self.lane_center_blend.update(self.lane_center_blend_enabled, self.lanelines_active, v_ego_car,
+                                    self.LP.l_prob, self.LP.r_prob, self.LP.ll_x, self.LP.lll_y, self.LP.rll_y,
+                                    self.t_idxs, model_path_x, model_path_y,
+                                    lane_change_active, sm['carState'].steeringPressed,
+                                    recenter_enabled=rec_enabled, lat_active=lat_active,
+                                    offset_active=k9_offset_active(md.meta.desireLog))
+      self.lane_center_blend_save_frame += 1
+      if self.lane_center_blend_save_frame >= int(30.0 / DT_MDL):
+        self.lane_center_blend_save_frame = 0
+        table_text = dump_table(self.lane_center_blend.table)
+        if self.lane_center_blend_enabled and table_text != self.lane_center_blend_saved:
+          self.params.put_nonblocking("LaneCenterBlendMap", table_text)
+          self.lane_center_blend_saved = table_text
+    except Exception:
+      self.lane_center_blend.reset()   # 보정에 문제가 생기면 0으로(원래 주행 그대로)
+
     self.latDebugText = self.LP.debugText
+    try:
+      if self.k9_low_center_mode > 0 and model_active:
+        cs = sm['carState']
+        log_txt = str(md.meta.desireLog)
+        busy = bool(md.meta.desire != log.Desire.none or carrot.atc_active or md.meta.laneChangeState != log.LaneChangeState.off or
+                    cs.leftBlinker or cs.rightBlinker or self.lanelines_active or self.useLaneLineMode or k9_offset_active(log_txt))
+        # 교차검증(12-25): 레이더가 멈췄으면 쉼. 끼어드는 차(가운데 목록)도 옆 차로 봄
+        busy = busy or not (sm.seen.get('radarState', False) and sm.alive.get('radarState', False))
+        rs = sm['radarState']
+        side = [(float(o.dRel), abs(float(o.yRel)), float(o.yRel) < 0.0) for objs in (rs.leadsLeft, rs.leadsRight, rs.leadsCenter) for o in objs
+                if abs(float(o.yRel)) > 0.8]
+        if float(self.LP.rll_y[0] - self.LP.lll_y[0]) < 2.7:   # 교차검증(12-25): 좁은 차로에서는 후측방 경고가 켜진 쪽으로 가지 않음
+          side += [(0.0, 2.0, r) for on, r in ((cs.leftBlindspot, False), (cs.rightBlindspot, True)) if on]
+        line_std = max(float(md.laneLineStds[1]), float(md.laneLineStds[2]))   # LP.l_prob는 흐릿함·폭으로 이미 깎여 절반만 켜짐. 기준은 LowCenter가 정함(12-29)
+        self.k9_low_center.update(DT_MDL, float(cs.vEgo), bool(sm['carControl'].latActive) if sm.seen.get('carControl', False) else False,
+                                  busy, bool(cs.steeringPressed), float(self.LP.lll_prob), float(self.LP.rll_prob),
+                                  self.LP.ll_x, self.LP.lll_y, self.LP.rll_y, model_path_x, model_path_y,
+                                  float(md.action.desiredCurvature), side, line_std)
+      else:
+        self.k9_low_center = LowCenter()   # 쉬는 동안의 묵은 상태로 바로 시작하지 않게(교차검증 12-29)
+    except Exception:
+      self.k9_low_center = LowCenter()
     #self.lanelines_active = True if self.LP.d_prob > 0.3 and self.LP.lanefull_mode else False
 
     self.path_xyz[:, 1] += self.pathOffset
@@ -235,6 +299,21 @@ class LateralPlanner:
     v_div2 = max(self.v_ego, 6.0)
     lateralPlan.curvatureRates = [float(x.item() / v_div2) for x in self.lat_mpc.u_sol[0:CONTROL_N - 1]] + [0.0]
 
+    # K9(ad2das 포크): 차선 중앙 보정 곡률(controlsd 레인리스에서 더함). 꺼짐·문제 시 정확히 0
+    rec_enabled = self.lane_recenter_assist_enabled and not self.lanelines_active and not self.useLaneLineMode
+    recenter_curvature = float(self.lane_center_blend.recenter_curvature) if rec_enabled else 0.0
+    blend_curvature = float(self.lane_center_blend.curvature) + recenter_curvature
+    if self.k9_low_center_mode >= 2:
+      blend_curvature += float(self.k9_low_center.k)
+    lateralPlan.laneCenterBlendCurvature = blend_curvature if math.isfinite(blend_curvature) else 0.0
+    lateralPlan.laneCenterBlendOffset = float(self.lane_center_blend.offset)
+    lateralPlan.laneCenterBlendWeight = float(self.lane_center_blend.w)
+    lateralPlan.laneCenterBlendGates = int(self.lane_center_blend.gates)
+    lateralPlan.laneCenterBlendAvoidDev = float(self.lane_center_blend.r_dev)
+    lateralPlan.laneRecenterCurvature = recenter_curvature
+    lateralPlan.laneRecenterActive = bool(rec_enabled and self.lane_center_blend.recenter_active)
+    lateralPlan.laneCenterBlendEnabled = bool(self.lane_center_blend_enabled)
+
     lateralPlan.mpcSolutionValid = bool(plan_solution_valid)
     lateralPlan.solverExecutionTime = self.lat_mpc.solve_time
     if self.debug_mode:
@@ -272,6 +351,8 @@ class LateralPlanner:
       f"{f'offset={self.LP.offset_total * 100.0:.1f}cm turn={np.clip(self.curve_speed, -200, 200):.0f}km/h' if self.lanelines_active else ''}"
     )
 
+    if self.k9_low_center_mode > 0 and (self.k9_low_center.why != "speed" or self.k9_low_center.k != 0.0):   # 로그 확인용
+      debugText += f" |K9LC:{self.k9_low_center_mode}:{self.k9_low_center.why}:{self.k9_low_center.k * 1e3:+.2f}"
     lateralPlan.latDebugText = debugText
     #lateralPlan.latDebugText = self.latDebugText
     #lateralPlan.laneWidthLeft = float(self.DH.lane_width_left)

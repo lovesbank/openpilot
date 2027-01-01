@@ -14,6 +14,7 @@ def drive(monkeypatch):
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.CommandReader', lambda *a, **kw: NS(read=lambda **kw: None))
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.read_json', lambda *a: {})
   helper = DesireHelper()
+  helper.k9ExitOnly = False         # K9(12-26): 원래 경로 차로 변경 엔진 시험(차에서는 True: test_k9_exit_only.py)
   helper._update_params_periodic = lambda: None
   helper._check_desire_state = lambda *args: None
   cs = car.CarState.new_message(
@@ -86,6 +87,10 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   drive.md.roadEdges[1].y = [8.0] * 33
   drive.stale_line, drive.valid = False, True
   drive.step(60)
+  if block == 'object':
+    # K9(12-25, 로그 00000204 1110초): 3m 옆에서 조금 느리게 가다 레이더에서 사라진 차는 아직 옆에 있음 → 바로 옮기지 않고 기다림(최대 25초)
+    assert drive.h.lane_change_state == LCS.preLaneChange
+    drive.step(int(28 / 0.05))
   assert drive.h.lane_change_state == LCS.laneChangeStarting
 
 

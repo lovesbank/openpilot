@@ -916,7 +916,12 @@ def _cwp_url(path: str) -> str:
   return base + path
 
 
+K9_BLOCK_EXTERNAL_REPORTS = True  # K9: 복구 모드에서도 CWP 서버로 보내지 않음(selfdrive/carrot/k9_privacy.py와 같은 뜻)
+
+
 def _cwp_request(path: str, payload: dict, timeout: int = 4) -> dict:
+  if K9_BLOCK_EXTERNAL_REPORTS:
+    return {"configured": False, "ok": False, "error": "K9: external report disabled"}
   headers = {
     "Content-Type": "application/json",
     "Accept": "application/json",
@@ -1246,6 +1251,8 @@ def _send_tmux_discord(reason: str, raw: bytes | None = None, web_result: dict |
 
 
 def _send_tmux_destinations(reason: str) -> dict:
+  if K9_BLOCK_EXTERNAL_REPORTS:
+    return {"ok": False, "error": "K9: external report disabled"}
   try:
     raw = Path(TMUX_LOG_PATH).read_bytes()
   except Exception as exc:
@@ -1314,6 +1321,8 @@ def _support_message(payload: dict) -> str:
 
 
 def _send_support_webhook(payload: dict) -> dict:
+  if K9_BLOCK_EXTERNAL_REPORTS:
+    return {"configured": False, "ok": False, "skipped": True, "disabled": True}
   if os.environ.get("CARROT_SUPPORT_DISCORD_WEBHOOK_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
     return {"configured": True, "ok": False, "skipped": True, "disabled": True}
   url = _support_webhook_url()

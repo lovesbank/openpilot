@@ -330,6 +330,7 @@ struct CarState {
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
   stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
   parallaxAutoState @149 :UInt8; # 0 other modes, 1 section request, 2 off, 6 ready. Does not engage cruise.
+  k9Wiper @150 :UInt8;  # K9: 와이퍼 스위치(CGW1) 0 꺼짐, 1 간헐(INT/AUTO), 2 저속, 3 고속, 4 미스트
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

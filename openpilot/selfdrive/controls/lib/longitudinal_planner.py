@@ -13,6 +13,8 @@ from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, N
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, is_volkswagen_meb
+from openpilot.selfdrive.controls.lib.k9_long_assist import LongAssist
+from openpilot.selfdrive.controls.lib.k9_overtake_accel import OvertakeRamp
 from openpilot.selfdrive.controls.lib.cutin_predecel import (
   apply_cutin_predecel_accel_limit,
   get_cutin_predecel_accel_limit,
@@ -93,6 +95,8 @@ class LongitudinalPlanner:
     self.params = Params()
     self._model_course_active = False
     self._model_course = CourseSession.for_vehicle(CP, self.params, cloudlog.event)
+    self.k9_ot_ramp = OvertakeRamp()  # K9(12-25): 추월 가속을 천천히
+    self.k9_assist = LongAssist()     # K9(12-23): 끼어들기·정체 꼬리·출발 반응·내리막
     self.coasting = CruiseCoastingPlan()
     self.coasting_percent = 0
     self.coasting_param_time = 1.0
@@ -172,6 +176,10 @@ class LongitudinalPlanner:
     if self.coasting_param_time >= 1.0:
       self.coasting_param_time = 0.0
       self.coasting_percent = coasting_percent(self.params.get_int('CruiseCoastingPercent'))
+      try:
+        self.k9_assist.modes = {k: self.params.get_int(k) for k in ("K9CutInMode", "K9JamMode", "K9FastStart", "K9DownhillMode", "K9FarLeadMode")}
+      except Exception:
+        self.k9_assist.modes = {}
     self.mpc.mode = 'blended' if sm['selfdriveState'].experimentalMode else 'acc'
 
     if len(sm['carControl'].orientationNED) == 3:
@@ -211,7 +219,15 @@ class LongitudinalPlanner:
 
     if self.mpc.mode == 'acc':
       #accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
-      accel_limits = [A_CRUISE_MIN, carrot.get_carrot_accel(v_ego)]
+      accel_limits = [A_CRUISE_MIN, self.k9_assist.accel_max(carrot.get_carrot_accel(v_ego))]
+      # K9(12-19 → 12-25): 추월 중 가속 한도. 지금 가속에서 천천히 설정값까지 올림(목표 속도는 크루즈 그대로)
+      try:
+        k9_ot = self.k9_ot_ramp.update(self.dt, sm['modelV2'].meta.desireLog, v_ego, float(self.a_desired), float(accel_limits[1]),
+                                       release=float(accel_limits[1]))
+        if k9_ot is not None:
+          accel_limits[1] = k9_ot
+      except Exception:
+        self.k9_ot_ramp.value = None
       curvature_future = get_future_curvature(sm['modelV2'], sm['controlsState'].desiredCurvature)
       a_lat_max = 3.0
       accel_limits_turns = limit_accel_in_turns(
@@ -267,6 +283,13 @@ class LongitudinalPlanner:
       if not reset_state and not sm['carState'].gasPressed
       else None
     )
+    # K9(12-23): 옆 차가 들어오거나 앞쪽 정체가 보이면 가속 상한을 낮춤(감속은 -0.6까지, 원래 위험 판정과 같은 길)
+    try:
+      k9_limit = self.k9_assist.limits(self.dt, sm)
+    except Exception:
+      k9_limit = None
+    if k9_limit is not None and not reset_state and not sm['carState'].gasPressed and not carrot.lane_change_active and self.mpc.mode == 'acc':
+      cutin_predecel_limit = k9_limit if cutin_predecel_limit is None else min(cutin_predecel_limit, k9_limit)
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
     accel_limits_turns[1] = apply_cutin_predecel_accel_limit(
@@ -421,7 +444,26 @@ class LongitudinalPlanner:
 
     self.update_coasting(sm, carrot, v_cruise_kph, v_cruise, reset_state,
                          force_slow_decel, coasting_turn_blocked, cutin_predecel_limit)
+    # K9(12-24): 앞차로 인정되기 전의 먼 느린 차에 미리 살살 감속(-0.5까지). 목표를 낮추기만 하고, 더 센 감속은 그대로 둠
+    try:
+      k9_far = self.k9_assist.far_apply(self.dt, self.output_a_target, bool(
+        not reset_state and not sm['carState'].gasPressed and not carrot.lane_change_active
+        and not self.output_should_stop and self.mpc.mode == 'acc'))
+      if k9_far < self.output_a_target:
+        self.output_a_target = k9_far
+        self.output_v_target_now = min(self.output_v_target_now, max(0.0, sm['carState'].vEgo + k9_far * self.dt))
+        self.a_desired = min(self.a_desired, max(k9_far, self.a_desired - 0.05))
+    except Exception:
+      pass
     self.apply_signal_stop_prepare(sm, carrot, reset_state)
+    # K9(12-23): 멈춰 있다가 앞차가 1m 넘게 움직이면 조금 더 힘 있게 출발. 정지 명령·신호 붙잡기는 뒤에서 다시 막음
+    try:
+      k9_start = self.k9_assist.boost(self.dt, sm, bool(not reset_state and not sm['carState'].brakePressed and not self.output_should_stop
+                                                        and self.mpc.mode == 'acc' and not self.fcw and output_a_target > 0.0))
+      if k9_start is not None:
+        self.output_a_target = max(self.output_a_target, k9_start)
+    except Exception:
+      pass
     self.apply_signal_start_guard(carrot, v_ego)
     if getattr(self, 'tesla_traffic_decision', None) is not None:
       self.apply_tesla_traffic_stop()

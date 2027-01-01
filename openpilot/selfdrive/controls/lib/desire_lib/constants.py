@@ -39,3 +39,6 @@ TURN_DESIRES = {
   TurnDirection.turnLeft: log.Desire.turnLeft,
   TurnDirection.turnRight: log.Desire.turnRight,
 }
+
+# K9(kan-sky 포크 d5e9b02): 한국 차로 폭. 옆 차선선이 없고 도로 끝까지 이보다 좁으면 갓길로 보고 맨 끝 차로로 친다
+LANE_WIDTH_KR = 3.3  # m

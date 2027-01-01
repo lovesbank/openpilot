@@ -79,6 +79,10 @@ async def heartbeat_loop(app: web.Application):
   if not HAS_PARAMS:
     app["hb_last"] = {"ok": False, "msg": "Params not available"}
     return
+  from openpilot.selfdrive.carrot.k9_privacy import BLOCK_EXTERNAL_REPORTS
+  if BLOCK_EXTERNAL_REPORTS:
+    app["hb_last"] = {"ok": False, "msg": "K9: external heartbeat disabled", "ts": time.time()}
+    return
 
   params = Params()
   interval_s = 30.0  # 기존: frame%(20*30) = 30초
