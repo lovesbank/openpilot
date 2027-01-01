@@ -2568,11 +2568,17 @@ class CarrotServ:
           # 비켜 가는 중에는 정지 판단 대신(시속 50까지), 기다리거나 막혔으면 둘 가운데 느린 쪽
           _cc = min(50.0, max(0.0, float(_ev.split(":cap", 1)[1].split(":", 1)[0])))
           _cap = min(_cap, _cc) if _ev.startswith(("centerwait:", "blocked:")) and _cap is not None else _cc
-        # K9(12-19 진욱님 "안전하게 여유 있게"): 길가 정지 물체 옆을 지날 예상 간격이 1m 아래(좁은 길)면 시속 30, 1.2m 아래면 시속 50까지만
+        # K9(12-19 진욱님 "안전하게 여유 있게"): 길가 정지 물체 옆을 지날 예상 간격이 좁으면 시속 30까지만.
+        # 2027-01-01 진욱님: 목표 간격을 0.9~1.0m로 낮춤 → 기준도 1.0/1.2m에서 0.85m로(그대로 두면 비켜 갈 때마다, 고속도로에서도 시속 30으로 줄임).
+        # "50에서 72는 접겠다": 이 기준이 안 되면 시속 50이 아니라 30
+        if " |K9EV:nudge:" not in _dl:
+          self._k9_gap_slow = False
         if " |K9EV:nudge:" in _dl and ":gap" in _dl:
           try:
             _g = float(_dl.split(" |K9EV:nudge:", 1)[1].split(":gap", 1)[1].split(" ", 1)[0].split(":", 1)[0])
-            _gc = 30.0 if _g < 1.0 else (50.0 if _g < 1.2 else None)
+            # 예상 0.85 = 실제 약 0.83m(가상 주행). 선 밖에 선 차(예상 0.86~0.94)는 제한 없음. 0.85에 켜고 0.90에 끔(깜빡임 방지, 교차검증)
+            self._k9_gap_slow = _g < (0.90 if getattr(self, '_k9_gap_slow', False) else 0.85)
+            _gc = 30.0 if self._k9_gap_slow else None
             if _gc is not None:
               _cap = _gc if _cap is None else min(_cap, _gc)
           except Exception:

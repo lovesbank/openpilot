@@ -38,14 +38,14 @@ class EdgeConfig:
   max_speed: float = 110 * KPH
   veh_half: float = 0.95         # 정차 차량 반폭
   ego_half: float = 0.95         # 내 차 반폭(K9 전폭 약 1.9m)
-  clear_margin: float = 1.5      # 원하는 옆 간격(저속). 12-24 진욱님 "넉넉히": 1.2 → 1.5. 12-19 진욱님 "물체에서 1m는 돼야": 0.6 → 1.2(실제 이동이 목표의 약 80%라 최소 1m가 남게)
-  clear_margin_hi: float = 1.8   # 원하는 옆 간격(고속) 1.0 → 1.4 → 1.8(12-24)
-  busy_margin: float = 1.2       # 비켜 갈 쪽 옆에 차가 있을 때의 옆 간격(저속/고속)과 선에서 띄우는 폭
-  busy_margin_hi: float = 1.4
+  clear_margin: float = 0.9      # 원하는 옆 간격(저속). 2027-01-01 진욱님 "저속 90cm 고속 1미터로 변경": 1.5 → 0.9. 12-24 진욱님 "넉넉히": 1.2 → 1.5. 12-19 진욱님 "물체에서 1m는 돼야": 0.6 → 1.2(실제 이동이 목표의 약 80%라 최소 1m가 남게)
+  clear_margin_hi: float = 1.0   # 원하는 옆 간격(고속) 1.0 → 1.4 → 1.8(12-24) → 1.0(2027-01-01 진욱님)
+  busy_margin: float = 0.9       # 01-01: 1.2 → 0.9(목표보다 크지 않게).   # 비켜 갈 쪽 옆에 차가 있을 때의 옆 간격(저속/고속)과 선에서 띄우는 폭
+  busy_margin_hi: float = 1.0    # 01-01: 1.4 → 1.0
   busy_keep: float = 0.15
   tight_gap: float = 0.6         # 막혔을 때도 차로 안에서 비켜 이만큼은 남으면 시속 30으로 지나가고, 안 되면 6m 앞에 섬(시속 60 이하 일반도로)
-  min_margin: float = 1.0        # 차로 안에서 이 간격이 안 나오면 중앙선 넘어 비켜가기(마주 오는 차 시간이 되면), 안 되면 '막힘'·대기.
-  min_margin_hi: float = 1.0     # 같은 뜻(고속). 12-19 23:55 진욱님 "1m 이상 간격 못 낼 것 같으면 무조건 중앙선 넘어 피해 가"(전 0.8)
+  min_margin: float = 0.7        # 01-01 진욱님 승인: 1.0 → 0.7(목표 0.9에 맞춤).   # 차로 안에서 이 간격이 안 나오면 중앙선 넘어 비켜가기(마주 오는 차 시간이 되면), 안 되면 '막힘'·대기.
+  min_margin_hi: float = 0.7     # 01-01: 1.0 → 0.7.   # 같은 뜻(고속). 12-19 23:55 진욱님 "1m 이상 간격 못 낼 것 같으면 무조건 중앙선 넘어 피해 가"(전 0.8)
   margin_v_lo: float = 30 * KPH  # 이 속도 이하는 저속 값
   margin_v_hi: float = 80 * KPH  # 이 속도 이상은 고속 값
   edge_zone: float = 0.6         # 차선 선 바깥 이 거리 안이면 대상
@@ -225,7 +225,7 @@ class EdgeAvoider:
 
   def _shift_speed(self, t, pos):
     """물체에 닿기 전에 다 옮길 수 있는 속도(m/s, 시속 5~50, 바로 앞인데 덜 비켰으면 0). pos: 차로 중심 기준 내 위치(오른쪽 +)."""
-    if 0.5 < t.x < 4.0 and t.gap0 - pos < 0.5:
+    if t.x < 4.0 and t.gap0 - pos < 0.5:       # 01-01 교차검증: 늦게 본 차에 0.5m 안까지 붙은 뒤에도 옆 간격 0.5m가 안 되면 나아가지 않음(전에는 0.5m 안에서 시속 5로 나아감)
       return 0.0                                              # 바로 앞인데 아직 덜 비킴: 더 다가가지 않음(운전자가 이어받음)
     left = max(0.0, pos - t.offset)
     v = max(0.0, t.x - 5.0) / (self._shift_time(left) + 0.8)
@@ -297,9 +297,11 @@ class EdgeAvoider:
         off = min(0.0, max(-c.max_offset, off))
         if blocked and c.center_mode and x.center_road_ok and c.center_v_min <= x.v_ego <= c.center_v_max:
           want_c = inner - clear_margin - c.ego_half
-          # 많이 넘어야 하면 옆 간격을 최소(1m)까지 줄여 반대 차로로 덜 나감
+          # 많이 넘어야 하면 옆 간격을 최소(min_margin)까지 줄여 반대 차로로 덜 나감
           want_c = max(want_c, min(inner - min_margin - c.ego_half, yl + c.ego_half - c.center_cross_max))
-          if want_c >= yl + c.ego_half - c.center_cross_max - 1e-6 and inner - yl + c.center_cross_max >= 2 * c.ego_half + min_margin:
+          # 01-01: 실제 이동은 목표의 약 80%이므로, 넘어가도 실제로 tight_gap(60cm)이 안 남을 것 같으면 넘지 않고 '막힘'(앞에 섬)
+          if want_c >= yl + c.ego_half - c.center_cross_max - 1e-6 and inner - yl + c.center_cross_max >= 2 * c.ego_half + min_margin \
+             and gap_now + 0.8 * abs(want_c - (yl + yr) / 2) >= c.tight_gap + 0.1:   # +0.1: 넓은 차로에서는 실제가 예상보다 5~9cm 작음(교차검증)
             center = True                      # 중앙선을 넘으면 지나갈 수 있음
             off = want_c - (yl + yr) / 2
             over = max(0.0, yl - (want_c - c.ego_half))
@@ -452,7 +454,7 @@ class EdgeAvoider:
     if self.state == 'center':
       self.cap_v = c.center_pass_v if self.target.gap0 - self.target.offset >= 1.2 else c.center_slow_v
     elif self.state == 'blocked' and x.slow_road and x.v_ego <= c.center_v_max:
-      # 차로 안에서 1m를 못 띄우고 중앙선 쪽으로도 못 감: 비킬 수 있는 만큼 비켜 천천히 지나가거나, 그것도 안 되면 앞에 섬
+      # 차로 안에서 min_margin을 못 띄우고 중앙선 쪽으로도 못 감: 비킬 수 있는 만큼 비켜 천천히 지나가거나, 그것도 안 되면 앞에 섬
       t = self.target
       room = t.gap0 + 0.8 * abs(t.offset)
       if t.tight is None:
@@ -462,7 +464,7 @@ class EdgeAvoider:
         t.tight, t.tight_t = not t.tight, 0.0
       tight = t.tight
       if tight:
-        if t.gap0 - (pos_ if t.side == 'R' else -pos_) < c.min_margin:      # 지금 간격이 1m 아래일 때만, 거리에 맞춰 천천히 30까지
+        if t.gap0 - (pos_ if t.side == 'R' else -pos_) < c.min_margin:      # 지금 간격이 min_margin 아래일 때만, 거리에 맞춰 천천히 30까지
           self.cap_v = math.sqrt((30.0 * KPH) ** 2 + 2.0 * 1.5 * max(t.x - 10.0, 0.0))
       elif t.x > 0.0:
         self.cap_v = math.sqrt(2.0 * 1.8 * max(t.x - 6.0, 0.0))
@@ -549,5 +551,5 @@ class EdgeAvoider:
     if t is not None and t.center and self.center_why:
       mo += f":{self.center_why}"
     if t is not None and not t.center:
-      mo += f":gap{self.expected_gap():.1f}"
+      mo += f":gap{self.expected_gap():.2f}"   # 01-01: 두 자리(한 자리면 0.75~0.84가 모두 0.8로 적혀 속도 기준 0.8이 0.75처럼 됨)
     return f"K9EV:{self.state}:{where}:off{self.offset_cmd:+.2f}:dk{self.dk * 1000:+.2f}{onc}{mo}"

@@ -28,27 +28,27 @@ def test_no_boost_when_model_not_dodging():
   assert abs(a.offset_cmd - b.offset_cmd) < 1e-6
 
 
-def test_margin_1m_in_lane_else_center_line():
+def test_margin_in_lane_else_center_line():
   from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, EdgeConfig, EdgeInput
   c = EdgeConfig()
-  assert c.min_margin == 1.0 and c.clear_margin >= 1.2
-  # 물체가 선 바로 밖(안쪽 끝 1.65m): 지금 0.7 → 0.5m 이동 → 약 1.1m → 차로 안에서 비켜감
+  assert c.min_margin == 0.7 and c.clear_margin == 0.9 and c.clear_margin_hi == 1.0 and c.busy_margin <= c.clear_margin and c.busy_margin_hi <= c.clear_margin_hi   # 01-01 진욱님
+  # 물체가 선 바로 밖(안쪽 끝 1.65m): 지금 0.7 → 0.2m 이동 → 약 0.86m → 차로 안에서 비켜감
   e = run(None, obj_y=2.6)
   assert e.target is not None and not e.target.blocked and not e.target.center
-  # 물체가 차로 안으로 들어옴(안쪽 끝 1.25m): 차로 안 최대 이동으로 약 0.94m → 1m 못 냄 → 중앙선 넘기 대상
+  # 물체가 차로 안으로 0.85m 들어옴(안쪽 끝 0.9m): 차로 안 최대 이동으로 약 0.59m → 0.7m 못 냄 → 중앙선 넘기 대상
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
   for i in range(30):
     x = 30.0 - 5.0 * 0.05 * i
     e.update(EdgeInput(dt=0.05, v_ego=5.0, lat_active=True, lane_change_active=False, driver_steering=False,
-                       leads=[(0.9, x, 2.2, 0.0)], radar=[(x, 2.2, 0.0)], left_line=(XS, [-1.75] * 2), right_line=(XS, [1.75] * 2),
+                       leads=[(0.9, x, 1.85, 0.0)], radar=[(x, 1.85, 0.0)], left_line=(XS, [-1.75] * 2), right_line=(XS, [1.75] * 2),
                        lane_probs=(0.9, 0.9), center_road_ok=True))
   assert e.target is not None and e.target.center and e.state in ('center', 'centermove')
 
 
 
 def test_expected_gap_logged_and_parse():
-  e = run(None, obj_y=2.45)                 # 지금 0.55 → 선까지 0.8 이동 목표 → 0.55 + 0.8*0.8 = 1.19m
-  assert abs(e.expected_gap() - 1.19) < 0.02
+  e = run(None, obj_y=2.45)                 # 지금 0.55 → 0.35 이동 목표(간격 0.9) → 0.55 + 0.8*0.35 = 0.83m
+  assert abs(e.expected_gap() - 0.83) < 0.02
   log = " |" + e.log() + " |K9NOO:x"
   g = float(log.split(" |K9EV:nudge:", 1)[1].split(":gap", 1)[1].split(" ", 1)[0].split(":", 1)[0])
-  assert abs(g - 1.2) < 0.06
+  assert abs(g - 0.83) < 0.006           # 두 자리로 적힘(carrot_serv의 85cm 기준이 이 값을 읽음)

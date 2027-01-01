@@ -5,7 +5,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.edge_avoid import EdgeAvoider, 
 XS = [0.0, 100.0]
 
 
-def step(e, n, v=4.3, obj_y=2.1, onc=(), road_ok=True, x0=22.0, busy=(False, False)):
+def step(e, n, v=4.3, obj_y=1.85, onc=(), road_ok=True, x0=22.0, busy=(False, False)):
   st = []
   for i in range(n):
     x = x0 - v * 0.05 * i
@@ -49,7 +49,7 @@ def test_center_pass_with_far_oncoming_when_time_is_enough():
 def test_crossing_is_limited_so_camera_keeps_my_lane():
   # 12-24 교차검증: 차 중심이 선에 가까워지면 카메라가 옆 차로를 내 차로로 바꿔 봄 → 선은 25cm까지만 밟고, 더 막은 차는 '막힘'(운전자가 피함)
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
-  step(e, 35, obj_y=1.9)
+  step(e, 35, obj_y=1.8)
   assert e.state in ('center', 'centermove') and -1.06 < e.target.offset < -0.9
   e = EdgeAvoider(EdgeConfig(mode=2, center_mode=True))
   assert step(e, 35, obj_y=1.3)[-1] == 'blocked' and e.offset_cmd == 0.0
@@ -68,6 +68,9 @@ def sim(v0, x0=110.0, obj=1.33, see=90.0, onc=None, onc_v=70.0, half=1.75):
                             left_line=(gx, [-half - p] * 91), right_line=(gx, [half - p] * 91), lane_probs=(0.9, 0.9),
                             center_road_ok=True, oncoming=onc_l, slow_road=True))
     cap = v0 / 3.6 if e.cap_v is None else e.cap_v
+    lg = e.log()
+    if lg.startswith('K9EV:nudge:') and ':gap' in lg and float(lg.split(':gap', 1)[1].split(':', 1)[0]) < 0.85:
+      cap = min(cap, 30.0 / 3.6)                                 # carrot_serv: 예상 간격 85cm 아래면 시속 30(01-01)
     if e.state not in ('center', 'centermove', 'nudge') and vis and obj < 1.6:
       cap = min(cap, math.sqrt(5.0 * max(x - 6.0, 0.0)))         # 정지 판단(k9_stop_obstacle)
     v = max(0.0, v + max(-3.5, min(1.2, (cap - v) * 1.5)) * 0.05)
@@ -86,10 +89,15 @@ def sim(v0, x0=110.0, obj=1.33, see=90.0, onc=None, onc_v=70.0, half=1.75):
 
 
 def test_center_pass_at_50kph_with_wide_gap():
-  # 12-24 진욱님: 시속 50, 넉넉히. 곧고 비어 있으면 1m 넘게 띄워 시속 50으로, 1.2m를 못 띄우면 시속 35쯤으로
-  for obj, g, v0, v1 in ((2.6, 1.2, 48.0, 51.0), (2.2, 1.05, 45.0, 51.0), (1.95, 0.8, 30.0, 40.0)):
+  # 01-01 진욱님: 목표 간격 0.9~1.0m, 0.7m를 못 내면 중앙선. 80cm 넘게 띄우면 시속 50 그대로, 80cm가 안 되면 시속 30("50에서 72는 접겠다"), 중앙선을 넘으면 시속 35쯤으로
+  for obj, g, v0, v1 in ((2.6, 0.8, 48.0, 51.0), (2.2, 0.72, 28.0, 33.0), (2.0, 0.68, 28.0, 33.0), (1.8, 0.68, 30.0, 40.0)):
     ok, gap, v, _ = sim(50.0, obj=obj)
     assert ok and gap > g and v0 < v < v1, (obj, gap, v)
+  # 시속 40 넘게 지나가는 것은 실제 간격이 80cm를 넘을 때뿐
+  for v00 in (50.0, 60.0):
+    for k in range(0, 14):
+      ok, gap, v, _ = sim(v00, obj=2.9 - 0.1 * k)
+      assert not ok or v < 40.0 or gap > 0.8, (v00, 2.9 - 0.1 * k, gap, v)
 
 
 def test_center_pass_never_touches_with_oncoming_car():
@@ -98,6 +106,24 @@ def test_center_pass_never_touches_with_oncoming_car():
       for onc in range(100, 620, 40):
         _, gap, _, onc_gap = sim(v0, obj=obj, onc=float(onc))
         assert gap > 0.4 and onc_gap > 0.6, (obj, v0, onc, gap, onc_gap)
+
+
+def test_center_pass_keeps_tight_gap_or_stops():
+  # 01-01: 중앙선을 25cm 넘어도 실제로 60cm가 안 남을 차(내 차로로 1m 넘게 들어온 차)는 넘지 않고 앞에 섬
+  for half in (1.5, 1.75, 1.9, 2.0):
+    for v0 in (30.0, 50.0, 60.0):
+      for k in range(0, 15):
+        obj = half + 1.15 - 0.1 * k                         # 선 밖 20cm ~ 차로 안 1.2m
+        ok, gap, _, _ = sim(v0, obj=obj, half=half)
+        assert not ok or gap > 0.6, (half, v0, obj, gap)
+  assert not sim(50.0, obj=1.6)[0]
+  # 늦게 봤지만 설 수는 있는 거리(시속 40은 40m, 50은 40~50m, 60은 50~60m): 서거나, 지나가면 60cm 넘게 띄움(다 못 비킨 채 기어 들어가지 않음)
+  # 그보다 늦게 보면(시속 50에 30m 등) 감속 3.5m/s²로도 못 서므로 어떤 판단으로도 못 막음: 운전자 몫
+  for v0, sees in ((40.0, (40.0, 50.0)), (50.0, (40.0, 50.0, 60.0)), (60.0, (50.0, 60.0))):
+    for see in sees:
+      for obj in (1.9, 1.8, 1.7):
+        ok, gap, _, _ = sim(v0, obj=obj, see=see)
+        assert not ok or gap > 0.6, (v0, see, obj, gap)
 
 
 def test_wide_block_waits_behind_and_leaves_when_it_moves():
@@ -135,7 +161,7 @@ def test_center_pass_only_on_straight_road_and_real_center_line():
       x = 22.0 - 0.215 * i
       yl = left(x)
       e.update(EdgeInput(dt=0.05, v_ego=4.3, lat_active=True, lane_change_active=False, driver_steering=False,
-                         leads=[(0.9, x, yl + 3.85, 0.0)], radar=[(x, yl + 3.85, 0.0)], left_line=(GX, [left(d) for d in GX]),
+                         leads=[(0.9, x, yl + 3.6, 0.0)], radar=[(x, yl + 3.6, 0.0)], left_line=(GX, [left(d) for d in GX]),
                          right_line=(GX, [left(d) + 3.5 for d in GX]), lane_probs=(0.9, 0.9), center_road_ok=True, oncoming=onc))
     return e
   GX = [2.0 * i for i in range(91)]
@@ -151,11 +177,11 @@ def test_center_pass_only_on_straight_road_and_real_center_line():
 def test_wider_gap_and_side_car():
   def off(**kw):
     e = EdgeAvoider(EdgeConfig(mode=2))
-    step(e, 20, v=13.9, x0=60.0, obj_y=2.6, **kw)
+    step(e, 20, v=13.9, x0=60.0, **{'obj_y': 2.6, **kw})
     return e.target.offset
-  assert off() < -0.7                                    # 넉넉히(전에는 약 -0.6)
-  assert off() < off(busy=(True, False)) < 0             # 왼쪽에 차가 있으면 덜 비키고 선에서 15cm 띄움
-  assert off(busy=(True, False)) >= -0.65 - 1e-6
+  assert -0.3 < off() < -0.15                            # 01-01 진욱님: 목표 간격 0.9~1.0m(전에는 1.5~1.8m라 -0.7 넘게 비킴)
+  assert off(obj_y=2.1) < off(obj_y=2.1, busy=(True, False)) < 0   # 왼쪽에 차가 있으면 덜 비키고 선에서 15cm 띄움
+  assert off(obj_y=2.1, busy=(True, False)) >= -0.65 - 1e-6
 
 
 def test_speed_cap_log_is_parsed_like_carrot_serv():
