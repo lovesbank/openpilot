@@ -70,7 +70,7 @@ def test_launch_declares_both_agnos_versions() -> None:
 
 @pytest.mark.parametrize(("model", "expected"), [
   ("comma tici", "19.8-carrot-bt1"), ("C3", "19.8-carrot-bt1"),
-  ("comma tizi", "19.8-carrot-bt1"), ("C3X", "19.8-carrot-bt1"),  # K9: 3X는 19.8 유지
+  ("comma tizi", "20.8-carrot-bt1"), ("C3X", "20.8-carrot-bt1"),
   ("comma mici", "20.8-carrot-bt1"), ("C4", "20.8-carrot-bt1"),
   ("other", "current"), ("", "current"), (None, "current"),
 ])
@@ -89,7 +89,7 @@ def test_agnos_version_per_device(tmp_path, model, expected):
 
 
 @pytest.mark.parametrize(("model", "expected"), [
-  ("comma tici", "agnos-tici.json"), ("C3", "agnos-tici.json"), ("comma tizi", "agnos-tizi.json"), ("C3X", "agnos-tizi.json"),  # K9: 3X는 19.8 목록
+  ("comma tici", "agnos-tici.json"), ("C3", "agnos-tici.json"), ("comma tizi", "agnos.json"), ("C3X", "agnos.json"),
   ("comma mici", "agnos.json"), ("C4", "agnos.json"), ("other", None), ("", None), (None, None),
 ])
 def test_agnos_background_manifest(model, expected, monkeypatch):

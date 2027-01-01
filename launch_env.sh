@@ -20,8 +20,7 @@ if [ -z "${AGNOS_VERSION:-}" ]; then
   agnos_model="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
   case "${agnos_model#comma }" in
     tici|c3) export AGNOS_VERSION="19.8-carrot-bt1" ;;
-    tizi|c3x) export AGNOS_VERSION="19.8-carrot-bt1" ;;   # K9: 진욱님 결정 "AGNOS는 19.8 그대로". G4는 3X를 20.8로 올리지만 K9 3X는 올리지 않음(운영체제 새로 쓰기 없음)
-    mici|c4) export AGNOS_VERSION="20.8-carrot-bt1" ;;
+    tizi|c3x|mici|c4) export AGNOS_VERSION="20.8-carrot-bt1" ;;
     *)
       if [ -f /AGNOS ]; then
         # Older updaters may otherwise default to the C4 manifest.
