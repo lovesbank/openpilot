@@ -293,6 +293,9 @@ class DesireHelper:
     self._k9_exit_right = False
     self._k9_fork_lamp_used = False
     self._k9_fork_lamp = False   # 왼쪽 분기 2km 안에서 진욱님이 켠 왼쪽 깜빡이
+    self._k9_atc_late = False    # 분기·회전 안내가 켜질 때 시속 30 아래라 차로 변경 준비를 못 시작함(속도가 오르면 시작)
+    self._k9_atc_late_key = None       # 그 표시가 어느 안내(종류, 방향)의 것인지. 안내가 바뀌면 표시를 지움
+    self._k9_atc_late_block = False    # 운전자가 반대로 밀어 거두었거나 중단된 안내: 그 안내가 끝날 때까지 늦은 시작 안 함
     self._k9_passed = (PassedCar(), PassedCar())
     self._k9_cross = HandCross()
     self._k9_avoid_done = False      # 끝났는데 아직 판단부에 알리지 못함(핸들 보조가 잠깐 끊긴 때)
@@ -1467,6 +1470,15 @@ class DesireHelper:
       self.k9_noo.hand_notice_t = 0.0
       self.k9_noo.notice = False
 
+    # K9(01-01) 늦은 시작 표시 관리(매 장면): 안내(종류·방향)가 바뀌거나 꺼지면 표시와 막음을 지우고, 그 안내 동안 시속 30 아래였으면 표시
+    k9_late_key = (self.atc_type, blinker_state) if (desire_enabled and atc_lane_change_only) else None
+    if k9_late_key != self._k9_atc_late_key:
+      self._k9_atc_late_key, self._k9_atc_late, self._k9_atc_late_block = k9_late_key, False, False
+    if k9_late_key is not None and below_lane_change_speed:
+      self._k9_atc_late = True
+    if cancel_atc_change or k9_noo_abort or self.desire_disable_count > 0:
+      self._k9_atc_late_block = True
+
     # ───────────────────────── FSM ─────────────────────────
     if cancel_atc_change or k9_noo_abort or not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
       self.lane_change_state = LaneChangeState.off
@@ -1545,8 +1557,15 @@ class DesireHelper:
         if self.lane_change_state == LaneChangeState.off:
           # A lever press while the lamp is still flashing has no lamp edge but is still a fresh request.
           driver_desire_started = driver_enabled and (driver_changed or stalk_press == blinker_state)
-          if desire_enabled and (not self.prev_desire_enabled or driver_desire_started) and \
+          # K9(2027-01-01, 주행 00000212 10:14·10:47 우측 분기): 안내가 켜지는 순간에만 시작을 판단해서, 그 순간 시속 30 아래면
+          # 나중에 31~37로 달려도 끝까지 시작하지 않았음. 내비 안내만으로 하는 차로 변경(운전자 깜빡이 아님)은 안내가 살아 있는 동안
+          # 시속 32를 넘으면 그때 시작(30 근처에서 켜졌다 꺼졌다 하지 않게 2km/h 여유). 실제로 옮기는 조건은 그대로.
+          k9_dist_left = getattr(carrotMan, 'xDistToTurn', None)
+          k9_late_start = (self._k9_atc_late and not self._k9_atc_late_block and atc_lane_change_only and
+                           v_ego >= LANE_CHANGE_SPEED_MIN + 2.0 / 3.6 and (k9_dist_left is None or k9_dist_left > 0))   # 분기점을 지난 뒤에는 안 함
+          if desire_enabled and (not self.prev_desire_enabled or driver_desire_started or k9_late_start) and \
              not below_lane_change_speed and side is not None:
+            self._k9_atc_late = False
             self.lane_change_state = LaneChangeState.preLaneChange
             self.lane_change_ll_prob = 1.0
             self.lane_change_delay = self.laneChangeDelay
@@ -1822,6 +1841,7 @@ class DesireHelper:
       (carstate.steeringTorque > 0 and blinker_state == BLINKER_RIGHT)
     )
     if steering_pressed_cancel and self.lane_change_state != LaneChangeState.off:
+      self._k9_atc_late_block = True       # K9(01-01 교차검증): 반대로 밀어 거둔 안내는 속도가 다시 올라도 되살리지 않음
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_state = LaneChangeState.off
       self.blinker_ignore = True
