@@ -369,6 +369,7 @@ class CarController(CarControllerBase):
     if self.frame % 50 == 0:
       params = Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
+      self.hyundai_jerk.k9_brake_band = params.get_int("K9BrakeBand")
       if self.k9_blinker_test is not None:
         self.k9_blinker_select = params.get_int("K9BlinkerTest")
         if self.k9_blinker_test.passed:
@@ -1023,6 +1024,20 @@ class CarController(CarControllerBase):
       self.button_spamming_count = 0
     return 0
 
+def k9_brake_band_upper(cb_upper, accel, v_ego, mode=1):
+  # K9(2027-01-01, 주행 00000215 14:58 정체와 최근 69구간 감속 2,072장면): 차(ESC)는 감속 명령을 그대로 따르지 않고
+  # 명령 + ComfortBandUpper 까지만 맞춤. 띠가 0.9 + 0.2*accel 이라 명령 -0.67이면 위끝이 +0.10 → 브레이크를 전혀 안 잡아도 됨
+  # → 시속 2로 기어가며 앞차에 1.3m까지 붙음. 저속(시속 2~11)에서 차 센서 감속은 띠 위끝 바로 안쪽이었음
+  # (명령 -0.87 → 위끝 -0.15, 센서 -0.23 / -1.12 → -0.45, -0.63 / -1.39 → -0.77, -0.87).
+  # 그래서 감속 명령일 때 저속에서만 띠 위쪽을 좁힘: 명령 -0.3에서 0.175, -1.4 이하 0.45(순정 오픈파일럿은 0).
+  # 시속 20까지 전부, 40부터는 원래대로(고속 주행의 가벼운 타력 주행은 그대로). 가속 명령과 띠 아래쪽은 그대로.
+  if mode <= 0 or accel >= 0.0:
+    return cb_upper
+  tight = float(np.interp(accel, [-1.4, -0.3, 0.0], [0.45, 0.175, cb_upper]))
+  w = float(np.interp(v_ego * 3.6, [20.0, 40.0], [1.0, 0.0]))
+  return min(cb_upper, cb_upper + (tight - cb_upper) * w)
+
+
 class HyundaiJerk:
   def __init__(self):
     self.params = Params()
@@ -1030,6 +1045,7 @@ class HyundaiJerk:
     self.jerk_u = self.jerk_l = 0.0
     self.cb_upper = self.cb_lower = 0.0
     self.jerk_u_min = 0.5
+    self.k9_brake_band = 1   # K9BrakeBand: 저속에서 감속 명령의 허용 오차 띠를 좁힘(0이면 원래대로)
     self.carrot_cruise = 1
     self.carrot_cruise_accel = 0.0
     self.accel_request_history = deque(maxlen=max(1, round(CANFD_JERK_ERROR_DELAY / DT_CTRL)))
@@ -1106,4 +1122,5 @@ class HyundaiJerk:
         self.jerk_l = min(max(1.0, -self.jerk * 4.0), jerk_max_l)
         self.cb_upper = np.clip(0.9 + accel * 0.2, 0, 1.2)
         self.cb_lower = np.clip(0.8 + accel * 0.2, 0, 1.2)
+        self.cb_upper = k9_brake_band_upper(float(self.cb_upper), float(accel), float(CS.out.vEgo), self.k9_brake_band)
 
