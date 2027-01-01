@@ -126,3 +126,37 @@ def test_scale_change_keeps_rate_limit():
     k = step(c, off=-0.45, **(dict(probs=(0.6, 0.9), std=0.4) if i % 10 < 5 else {}))
     assert abs(k - last) <= 2 * K_RATE * DT + 1e-9
     last = k
+
+
+def test_side_car_flicker_keeps_blocking():
+  """01-01: 레이더의 옆 차가 깜빡여도(한 번 걸러 사라짐) 그쪽으로 밀지 않음. 사라지고 1초 넘으면 다시 감."""
+  c = LowCenter()
+  for i in range(200):   # 오른쪽 옆 차가 0.1초 보이고 0.5초 안 보이기를 되풀이
+    k = step(c, 1, off=-0.4, side=[(5.0, 2.0, True)] if i % 12 < 2 else [])
+    assert k == 0.0 and c.why == "side"
+  assert step(c, 15, off=-0.4) == 0.0                       # 사라진 뒤 1초 안에는 아직 안 감
+  assert step(c, 40, off=-0.4) > 0.0                        # 1초 + 준비 시간 뒤에는 감
+  c = LowCenter()
+  step(c, 1, off=-0.4, side=[(5.0, 2.0, True)])
+  assert step(c, 60, off=-0.4, side=[(5.0, 2.5, True)]) == 0.0   # 막힌 동안은 2.3 + 0.3m 안이면 계속 막음
+  assert step(LowCenter(), 100, off=-0.4, side=[(5.0, 2.5, True)]) > 0.0   # 처음부터 2.5m면 예전 그대로 감
+
+
+def test_side_car_blocks_only_its_own_side():
+  c = LowCenter()
+  step(c, 1, off=0.4, side=[(5.0, 2.0, True)])              # 오른쪽 차, 가야 할 쪽은 왼쪽
+  assert step(c, 60, off=0.4, side=[(5.0, 2.0, True)]) < 0.0
+
+
+def test_side_car_hold_left_and_longitudinal():
+  c = LowCenter()                                            # 왼쪽 차도 같은 규칙
+  for i in range(120):
+    assert step(c, 1, off=0.4, side=[(5.0, 2.0, False)] if i % 12 < 2 else []) == 0.0
+  c = LowCenter()                                            # 막힌 동안은 앞뒤로 2m 더 넓게 봄
+  step(c, 1, off=-0.4, side=[(14.0, 2.0, True)])
+  assert step(c, 60, off=-0.4, side=[(16.5, 2.0, True)]) == 0.0
+  assert step(LowCenter(), 100, off=-0.4, side=[(16.5, 2.0, True)]) > 0.0   # 처음부터 16.5m면 예전 그대로 감
+  c = LowCenter()                                            # 핸들을 잡은 동안 시간이 다 지나면 처음 기준으로 돌아감
+  step(c, 1, off=-0.4, side=[(5.0, 2.0, True)])
+  step(c, 30, off=-0.4, hand=True)
+  assert step(c, 60, off=-0.4, side=[(5.0, 2.5, True)]) > 0.0

@@ -31,6 +31,10 @@ MODEL_AWAY_M = 0.35     # 모델이 앞쪽에서 가운데 반대로 이만큼 �
 READY_S = 0.5           # 조건이 이만큼 이어져야 시작
 HAND_HOLD_S = 1.0       # 진욱님이 핸들을 놓은 뒤 이만큼 쉼
 SIDE_NEAR_M, SIDE_D = 2.3, (-3.0, 15.0)   # 옮겨 갈 쪽 옆 차가 이보다 가까이 붙어 있으면 그쪽으로는 안 감
+# 01-01 진욱님 "저속 와리가리 잡혔는지": 정체(00000215)에서 5분에 286번 on↔side. 85%는 레이더의 옆 차가 깜빡여서(방향이 바뀐 것은 15%).
+# 옆 차를 한 번 보면 그쪽은 SIDE_HOLD_S 동안 계속 막고, 막힌 동안은 기준도 조금 넓게 봄. 판단은 늘 예전보다 조심하는 쪽(교차검증: 남은 보정이 빠지는 0.25초쯤은 예전과 다를 수 있음, 최대 핸들 1도).
+SIDE_HOLD_S = 1.0
+SIDE_REL_M, SIDE_REL_D = 0.3, 2.0
 
 
 def _interp(x, xs, ys):
@@ -53,6 +57,7 @@ class LowCenter:
     self._line_ok = False
     self._line_bad = 0.0
     self._c0 = None
+    self._side = [0.0, 0.0]   # 왼쪽·오른쪽 옆 차를 마지막으로 본 뒤 남은 시간
 
   def _line(self, dt, l_prob, r_prob, line_std, left_y0, right_y0):
     """차선을 믿을지. 켜는 기준과 끄는 기준이 다름. 돌려주는 값: (믿음, 한도 비율)"""
@@ -106,8 +111,13 @@ class LowCenter:
         return 0.0, "avoid"
     near = SIDE_NEAR_M if w0 >= NARROW_M else SIDE_NEAR_NARROW_M   # 교차검증: 후측방 경고는 시속 20 아래에서 안 켜져 레이더만 믿을 수 있음
     for drel, yabs, right in side:
-      if right == (d > 0) and SIDE_D[0] < drel < SIDE_D[1] and yabs < near:
-        return 0.0, "side"
+      i = 1 if right else 0
+      if SIDE_D[0] < drel < SIDE_D[1] and yabs < near:
+        self._side[i] = SIDE_HOLD_S
+      elif self._side[i] > 0.0 and SIDE_D[0] - SIDE_REL_D < drel < SIDE_D[1] + SIDE_REL_D and yabs < near + SIDE_REL_M:
+        self._side[i] = SIDE_HOLD_S
+    if self._side[1 if d > 0 else 0] > 0.0:
+      return 0.0, "side"
     fade = 1.0 if v <= V_FULL else (V_ZERO - v) / (V_ZERO - V_FULL)
     k = max(-K_MAX * scale, min(K_MAX * scale, d)) * fade
     if not math.isfinite(k):
@@ -117,6 +127,7 @@ class LowCenter:
   def update(self, dt, v, lat_active, busy, hand, l_prob, r_prob, line_x, left_y, right_y, path_x, path_y, model_k, side, line_std):
     """line_std: 두 차선 가운데 더 흐릿한 쪽(m). busy: 차선변경·회전·깜빡이·일부러 치우치는 중. side: (dRel, |yRel|, 오른쪽인가) 옆 차들."""
     self._hand = HAND_HOLD_S if hand else max(0.0, self._hand - dt)
+    self._side = [max(0.0, z - dt) for z in self._side]
     try:
       line_ok, scale = self._line(dt, float(l_prob), float(r_prob), float(line_std), float(left_y[0]), float(right_y[0]))
       self.want, self.why = self._target(v, lat_active, busy, hand, line_ok, scale, line_x, left_y, right_y, path_x, path_y, model_k, side)
