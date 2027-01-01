@@ -89,7 +89,7 @@ def test_agnos_version_per_device(tmp_path, model, expected):
 
 
 @pytest.mark.parametrize(("model", "expected"), [
-  ("comma tici", "agnos-tici.json"), ("C3", "agnos-tici.json"), ("comma tizi", "agnos.json"), ("C3X", "agnos.json"),
+  ("comma tici", "agnos-tici.json"), ("C3", "agnos-tici.json"), ("comma tizi", "agnos-tizi.json"), ("C3X", "agnos-tizi.json"),  # K9: 3X는 19.8 목록
   ("comma mici", "agnos.json"), ("C4", "agnos.json"), ("other", None), ("", None), (None, None),
 ])
 def test_agnos_background_manifest(model, expected, monkeypatch):

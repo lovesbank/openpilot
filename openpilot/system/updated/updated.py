@@ -228,6 +228,9 @@ def handle_agnos_update() -> None:
     if model in ("c3", "tici"):
       manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/tici/agnos-tici.json")
       print(f"[agnos] manifest_path: {manifest_path}", flush=True)
+    elif model in ("c3x", "tizi"):   # K9: 3X는 19.8 유지, 목록도 19.8 것
+      manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/tici/agnos-tizi.json")
+      print(f"[agnos] manifest_path: {manifest_path}", flush=True)
     elif model not in ("tizi", "mici", "c3x", "c4"):
       raise RuntimeError(f"Unknown AGNOS device model {model!r}")
   except OSError as e:

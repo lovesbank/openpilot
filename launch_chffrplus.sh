@@ -198,6 +198,9 @@ function agnos_init {
     MODEL="${MODEL#comma }"
     if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
       MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
+    elif [ "$MODEL" = "c3x" ] || [ "$MODEL" = "tizi" ]; then
+      # K9: 3X는 AGNOS 19.8 유지(launch_env.sh). 목록도 19.8 것(k9-scarab의 agnos.json 그대로)을 써야 버전이 어긋났을 때 20.8로 갔다가 재부팅을 되풀이하지 않음
+      MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tizi.json"
     elif [[ ! "$MODEL" =~ ^(tizi|mici|c3x|c4)$ ]]; then
       show_agnos_update_failure "Unknown device model. Cannot select an AGNOS image."
       return 1

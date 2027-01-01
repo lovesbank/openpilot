@@ -128,7 +128,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
   if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78 and (k9_has_action or plan_steer_gain != 1.0 or turn_early != 0.0):
     # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
     # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
-    # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
+    # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 Scarab 0.5m/s(시속 1.8km), CD210 1.0m/s.
     k9_v = max(v_ego, 0.5 if k9_has_action else 1.0)
     k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
     k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
