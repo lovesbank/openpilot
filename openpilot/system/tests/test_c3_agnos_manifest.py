@@ -70,7 +70,7 @@ def test_launch_declares_both_agnos_versions() -> None:
 
 @pytest.mark.parametrize(("model", "expected"), [
   ("comma tici", "19.8-carrot-bt1"), ("C3", "19.8-carrot-bt1"),
-  ("comma tizi", "20.8-carrot-bt1"), ("C3X", "20.8-carrot-bt1"),
+  ("comma tizi", "19.8-carrot-bt1"), ("C3X", "19.8-carrot-bt1"),  # K9: 3X는 19.8 유지
   ("comma mici", "20.8-carrot-bt1"), ("C4", "20.8-carrot-bt1"),
   ("other", "current"), ("", "current"), (None, "current"),
 ])

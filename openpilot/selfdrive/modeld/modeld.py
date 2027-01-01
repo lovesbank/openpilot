@@ -121,25 +121,28 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
       # K9: 시속 9km 아래에서도 실제 속도로 나눠 교차로 저속 회전이 덜 꺾이지 않게 함(K9LowSpeedTurnMin).
       # 속도가 낮을수록 작은 값도 크게 불어나므로 핸들 끝 근처 곡률(0.2 1/m)로 묶음. 시속 9km 이상은 원래 계산 그대로.
       desired_curvature = float(np.clip(model_output['action'][0,0] / (max(action_min_speed, v_ego))**2, -0.2, 0.2))
-    if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78:
-      # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
-      # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
-      # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
-      k9_v = max(v_ego, 0.5)
-      k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
-      k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
-      if turn_early != 0.0:
-        # K9(12-23) 교차로 기억: 거들어 준 교차로에서는 조금 더 앞을 보고 일찍 감음. 회전 쪽으로 더 꺾는 경우만, 0.02(1/m)까지만 더함.
-        # 부호: 곡률은 오른쪽이 +. turn_early는 왼쪽 회전 -, 오른쪽 회전 +
-        k9_t2 = lat_action_t + min(0.4, abs(turn_early))
-        k9_psi2 = np.interp(k9_t2, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
-        k9_curv2 = 2 * k9_psi2 / (k9_v * k9_t2) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
-        k9_sg = 1.0 if turn_early > 0 else -1.0
-        k9_plan_curv += k9_sg * float(np.clip((k9_curv2 - k9_plan_curv) * k9_sg, 0.0, 0.02))
-      k9_plan_curv *= plan_steer_gain   # K9LowSpeedPlanGain: 저속 회전에서 꺾는 양(%). 100보다 작으면 덜 꺾어 크게 돎
-      k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
-      desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
     #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
+  k9_has_action = 'action' in model_output
+  # K9(01-01 k9-1.0, 기본 모델 CD210): CD210은 행동값이 없어 원래부터 경로(plan)로 곡률을 셈. 그래서 꺾는 양(K9LowSpeedPlanGain)이나
+  # 교차로 기억 '일찍 감기'를 쓸 때만 아래 계산을 타고, 둘 다 기본값이면 원래 계산과 완전히 같음. 최저 계산 속도도 원래 값(1.0m/s) 그대로.
+  if plan_steer_speed > 0.0 and v_ego < plan_steer_speed + 2.78 and (k9_has_action or plan_steer_gain != 1.0 or turn_early != 0.0):
+    # K9: 저속 좌·우회전에서는 모델의 '행동' 값 대신 모델이 그린 경로(plan)로 꺾는 양을 정한다(K9LowSpeedPlanSteer).
+    # 근거(2026-12-17 주행 f6·f7): 시속 1~5km에서 행동값 방식의 목표는 실제 회전의 1%, 경로 방식은 87%.
+    # 설정 속도 아래는 경로 방식만, 그 위 10km/h 구간은 섞고, 그보다 빠르면 원래 계산 그대로. 최저 계산 속도 0.5m/s(시속 1.8km).
+    k9_v = max(v_ego, 0.5 if k9_has_action else 1.0)
+    k9_psi = np.interp(lat_action_t, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+    k9_plan_curv = 2 * k9_psi / (k9_v * lat_action_t) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+    if turn_early != 0.0:
+      # K9(12-23) 교차로 기억: 거들어 준 교차로에서는 조금 더 앞을 보고 일찍 감음. 회전 쪽으로 더 꺾는 경우만, 0.02(1/m)까지만 더함.
+      # 부호: 곡률은 오른쪽이 +. turn_early는 왼쪽 회전 -, 오른쪽 회전 +
+      k9_t2 = lat_action_t + min(0.4, abs(turn_early))
+      k9_psi2 = np.interp(k9_t2, ModelConstants.T_IDXS, plan[:,Plan.T_FROM_CURRENT_EULER][:,2])
+      k9_curv2 = 2 * k9_psi2 / (k9_v * k9_t2) - plan[:,Plan.ORIENTATION_RATE][:,2][0] / k9_v
+      k9_sg = 1.0 if turn_early > 0 else -1.0
+      k9_plan_curv += k9_sg * float(np.clip((k9_curv2 - k9_plan_curv) * k9_sg, 0.0, 0.02))
+    k9_plan_curv *= plan_steer_gain   # K9LowSpeedPlanGain: 저속 회전에서 꺾는 양(%). 100보다 작으면 덜 꺾어 크게 돎
+    k9_w = float(np.clip((plan_steer_speed + 2.78 - v_ego) / 2.78, 0.0, 1.0))
+    desired_curvature = float(np.clip(k9_w * k9_plan_curv + (1.0 - k9_w) * desired_curvature, -0.2, 0.2))
   if 0.8 <= turn_gain < 1.0:
     # K9(12-25) 교차로 기억 '크게 돌기': 진욱님이 반대로 밀어 준 회전에서는 꺾는 양을 조금 줄임(줄이기만, 최대 20%)
     desired_curvature = float(desired_curvature) * turn_gain

@@ -160,3 +160,38 @@ def test_k9_turn_early_winds_sooner_and_is_bounded(action_functions):
     assert k(leaving, sg * .3) == pytest.approx(k(leaving, 0.))
     assert k(entering, -sg * .3) == pytest.approx(k(entering, 0.))
     assert k(entering, sg * .3, v=10.) == pytest.approx(k(entering, 0., v=10.))
+
+
+def _k9_cd210_output(psi_rate):
+  """CD210처럼 행동값이 없는 모델의 출력."""
+  o = _k9_plan_output(psi_rate, 0.)
+  del o['action']
+  return o
+
+
+@pytest.mark.parametrize('speed', [.3, .6, 1., 2., 4., 6.9, 7., 10.])
+def test_k9_cd210_default_settings_equal_original(action_functions, speed):
+  """k9-1.0(01-01): 꺾는 양 100%·일찍 감기 없음이면 CD210 곡률은 K9 설정과 상관없이 원래 계산과 완전히 같음."""
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  base = action_functions.get_action_from_model(_k9_cd210_output(.1), previous, .3, .4, speed, 0., .05)
+  k9 = action_functions.get_action_from_model(_k9_cd210_output(.1), previous, .3, .4, speed, 0., .05,
+                                              action_min_speed=1.0, plan_steer_speed=15 / 3.6)
+  assert k9.desiredCurvature == base.desiredCurvature
+
+
+def test_k9_cd210_gain_and_turn_early_apply_at_low_speed_only(action_functions):
+  previous = SimpleNamespace(desiredCurvature=.0, desiredAcceleration=.1, desiredVelocity=2.)
+  f = action_functions.get_action_from_model
+  for v in (.5, 1., 2., 4.):     # 설정 속도(시속 15) 아래: 꺾는 양 90%가 그대로 곱해짐. 최저 계산 속도는 원래 값(1.0m/s)
+    base = f(_k9_cd210_output(.1), previous, .3, .4, v, 0., .05).desiredCurvature
+    assert f(_k9_cd210_output(.1), previous, .3, .4, v, 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9).desiredCurvature == pytest.approx(.9 * base, rel=1e-6)
+  base = f(_k9_cd210_output(.1), previous, .3, .4, 10., 0., .05).desiredCurvature   # 시속 36: 영향 없음
+  assert f(_k9_cd210_output(.1), previous, .3, .4, 10., 0., .05, plan_steer_speed=15 / 3.6, plan_steer_gain=.9, turn_early=.3).desiredCurvature == base
+  T = np.asarray(ModelConstants.T_IDXS)
+  o = _k9_cd210_output(0.)
+  o['plan'][0, :, Plan.T_FROM_CURRENT_EULER][:, 2] = .05 * T + .5 * .15 * T**2     # 앞으로 더 굽는 오른쪽 회전
+  o['plan'][0, :, Plan.ORIENTATION_RATE][:, 2] = .05 + .15 * T
+  k0 = f(o, previous, .3, .4, 3., 0., .05, plan_steer_speed=15 / 3.6).desiredCurvature
+  k1 = f(o, previous, .3, .4, 3., 0., .05, plan_steer_speed=15 / 3.6, turn_early=.3).desiredCurvature
+  assert 0. < k1 - k0 <= .02 + 1e-9
+  assert f(o, previous, .3, .4, 3., 0., .05, plan_steer_speed=15 / 3.6, turn_early=-.3).desiredCurvature == pytest.approx(k0)   # 반대쪽이면 그대로
